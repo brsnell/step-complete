@@ -113,6 +113,13 @@ The version lives in `VERSION` (`MAJOR.MINOR.PATCH`); `CMakeLists.txt` reads it,
 does not match `VERSION`, then builds the packages and publishes a GitHub Release (macOS DMGs
 are built but not published yet; see `TODOS.md`). Merging to `main` deploys nothing.
 
+## Branches
+
+Name branches for the work, not the session: `fix/<short-description>`,
+`feature/<short-description>`, `release/v<VERSION>` (e.g. `fix/windows-wglsharelists-crash`).
+This overrides the session's auto-generated `ccr-*` branch name: create the logical branch
+instead, and push to it.
+
 ## gstack (recommended)
 
 This project uses [gstack](https://github.com/garrytan/gstack) for AI-assisted workflows.
