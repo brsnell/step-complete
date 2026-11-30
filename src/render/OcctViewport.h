@@ -109,6 +109,7 @@ public:
   // (hover highlight), which is what keeps hovering cheap on large models.
   void invalidateScene();
 
+  // Fits the camera to the scene; before the first initializeGL, as soon as it has run.
   void fitAll();
   void setStandardView(V3d_TypeOfOrientation orientation);
   void setPerspective(bool enabled);
@@ -217,6 +218,7 @@ private:
   QString _glInfo;
   QString _glSummary;
   bool _glReady = false;
+  bool _fitAllPending = false; // fitAll before the view had a window
   bool _glFailed = false;
   qreal _lastDpr = 0.0; // 0 until the first check
 

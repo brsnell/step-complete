@@ -317,6 +317,9 @@ void OcctViewport::initializeGL() {
 
   collectGlInfo(glCtx->VersionMajor(), glCtx->VersionMinor());
   _glReady = true;
+  if (std::exchange(_fitAllPending, false)) {
+    _view->FitAll(0.01, false);
+  }
   Q_EMIT glInitialized(true, _glSummary);
 }
 
@@ -595,6 +598,12 @@ void OcctViewport::invalidateScene() {
 }
 
 void OcctViewport::fitAll() {
+  if (!_glReady) {
+    // No window yet, so no aspect ratio: fit once the view has one (a model loaded into a
+    // viewport that has not been shown, e.g. a new tab).
+    _fitAllPending = true;
+    return;
+  }
   _view->FitAll(0.01, false);
   update();
 }

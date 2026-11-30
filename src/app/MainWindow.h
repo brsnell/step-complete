@@ -18,6 +18,7 @@
 #include <QMainWindow>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 
 #include <map>
 #include <memory>
@@ -33,6 +34,8 @@ class QModelIndex;
 class QListWidget;
 class QMenu;
 class QProgressDialog;
+class QStackedWidget;
+class QTabWidget;
 class QTimer;
 class QTreeView;
 
@@ -78,6 +81,12 @@ public:
 
   // Opens the file as soon as the 3D view is ready (used for command-line arguments).
   void openFileWhenReady(const QString& path);
+
+  // --- Open files (docs/designs/multiple-files.md) -------------------------------------
+  // The tab whose model the window shows: one of the open files, or the empty page (a tab
+  // without a model) when none is open. Never null.
+  ModelTab* currentTab() const { return _tab; }
+  int openTabCount() const;
 
   // Exports the visible (or selected) parts in the background, with a progress dialog: what
   // File > Export Geometry does once its dialogs are answered. 'path' is the file, or the folder
@@ -165,6 +174,7 @@ public:
   int importMarkupFrom(const QString& path, QString* error = nullptr);
 
 protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
   void dragEnterEvent(QDragEnterEvent* event) override;
   void dropEvent(QDropEvent* event) override;
 
@@ -172,6 +182,27 @@ private:
   void createActions();
   void createDocks();
   void connectTab(ModelTab* tab);
+
+  // --- Tabs ---------------------------------------------------------------------
+  std::vector<ModelTab*> allTabs() const; // the empty page first
+  ModelTab* tabForPath(const QString& path) const;
+  // A tab for a new model: connected, with the window's preferences, units and style.
+  ModelTab* createTab();
+  void onTabGlInitialized(ModelTab* tab, bool ok, const QString& message);
+  // Makes 'tab' (null: the empty page) current: the panels save the previous tab's state into
+  // it and show the new one's.
+  void activateTab(ModelTab* tab);
+  void leaveTab();
+  void enterTab();
+  void syncActionsToTab(); // check marks that follow the current tab
+  std::vector<core::NodeId> expandedTreeNodes() const;
+  void restoreTreeExpansion(const std::vector<core::NodeId>& nodes);
+  QString crashModelContext(const ModelTab* tab) const;
+  void closeTab(ModelTab* tab); // a current tab hands over to its neighbor first
+  void closeAllTabs();
+  void deleteTab(ModelTab* tab);  // disconnects, removes and deletes; never the current tab
+  void showNeighborTab(int step); // +1 next, -1 previous, wrapping around
+  void openNextQueuedFile();
   // Shows the tab's assembly tree in the Assembly dock (a no-op if it already does).
   void showTreeOf(ModelTab* tab);
   // Fills Properties, Import Messages and the unit in the status bar from the tab's import.
@@ -216,7 +247,7 @@ private:
   void measureMassProperties();
   void onMeasured(const core::Measurement& measurement);
   void syncMeasurementWitnesses();
-  void onDevicePixelRatioChanged();
+  void onDevicePixelRatioChanged(ModelTab* tab);
   void onPickProgress(int picked, int required);
   void applyMeasureOptions();
 
@@ -375,15 +406,23 @@ private:
   void applyPartColors(); // the stored colors onto the model just loaded
   QAction* _fitSelectionAction = nullptr;
 
-  // The open model, its view and the data kept for it (docs/designs/multiple-files.md).
+  // The current tab (docs/designs/multiple-files.md): its model, view and data. The empty page
+  // while no file is open, so never null.
   ModelTab* _tab = nullptr;
+  ModelTab* _emptyTab = nullptr;
+  QTabWidget* _tabs = nullptr;      // one tab per open file
+  QStackedWidget* _pages = nullptr; // the empty page or the tabs
+  QStringList _openQueue;           // files waiting for the import in progress
+  QAction* _closeAllAction = nullptr;
+  QAction* _nextTabAction = nullptr;
+  QAction* _previousTabAction = nullptr;
+  QAction* _frameRateAction = nullptr;
   OccHandle<Graphic3d_GraphicDriver> _graphicDriver; // shared by every model's viewport
 
   QPointer<ImportJob> _import;
   QPointer<QProgressDialog> _progress;
   QPointer<ExportJob> _export;
   QPointer<QProgressDialog> _exportProgress;
-  QString _pendingFile;
   QString _crashActivity;
   bool _glReady = false;
   bool _syncingSelection = false;

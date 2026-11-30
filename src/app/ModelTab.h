@@ -1,5 +1,8 @@
 #pragma once
 
+#include "app/ExplodePanel.h"
+#include "app/MeasurementsPanel.h"
+#include "app/PmiPanel.h"
 #include "app/UserViews.h"
 #include "core/AssemblyIndex.h"
 #include "core/ExplodeLayout.h"
@@ -93,6 +96,19 @@ public:
   const ImportSummary& importSummary() const { return _importSummary; }
   void setImportSummary(ImportSummary summary) { _importSummary = std::move(summary); }
 
+  // What the window's panels showed for this model while another tab was current: put back
+  // when this tab is current again. The rest lives in the tab's own objects (the tools, PMI
+  // visibility, the AIS selection).
+  struct PanelState {
+    MeasurementsPanel::State measurements;
+    PmiPanel::Filter pmiFilter;
+    QString treeFilter;
+    std::vector<core::NodeId> treeExpanded;
+    int explodeDistance = ExplodePanel::DefaultDistance; // percent
+    bool showUnchanged = false;                          // the Comparison panel's option
+  };
+  PanelState& panelState() { return _panelState; }
+
   // --- PMI ----------------------------------------------------------------------------
   const std::shared_ptr<const core::PmiModel>& pmi() const { return _pmi; }
   void setPmi(std::shared_ptr<const core::PmiModel> pmi) { _pmi = std::move(pmi); }
@@ -165,6 +181,7 @@ private:
   AssemblyTreeModel* _treeModel = nullptr;
   AssemblyFilterProxy* _treeProxy = nullptr;
   ImportSummary _importSummary;
+  PanelState _panelState;
 
   std::shared_ptr<const core::PmiModel> _pmi;
 

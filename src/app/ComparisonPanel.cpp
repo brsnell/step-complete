@@ -238,6 +238,10 @@ double ComparisonPanel::tolerance() const {
   return _tolerance->value();
 }
 
+bool ComparisonPanel::showUnchanged() const {
+  return _showUnchanged->isChecked();
+}
+
 void ComparisonPanel::setShowUnchanged(bool show) {
   _showUnchanged->setChecked(show);
 }

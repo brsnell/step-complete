@@ -40,6 +40,7 @@ public:
   void setCurrentRow(int row);
   double tolerance() const; // mm
   void setShowUnchanged(bool show);
+  bool showUnchanged() const;
 
   static QString summaryOf(const core::ComparisonResult& result, const QString& otherName);
 

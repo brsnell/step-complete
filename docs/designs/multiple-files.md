@@ -192,17 +192,39 @@ ctest pass unchanged, and the app opens and shows the NIST CTC 01 model with its
 - Tests: `stateRoundTripsThroughAnotherModel` (Measurements), `setModelFollowsAnotherModel`
   (Section), `filterSurvivesAnotherModel` (PMI).
 
-### Phase 3: tabs
+### Phase 3: tabs (done 2026-11-30)
 
-- Central widget becomes a `QTabWidget` (objectName `modelTabs`) holding `ModelTab`s, with the
-  empty hint shown when it has no tabs.
-- `openFile` → import queue → on success, create a `ModelTab`, add it, `activateTab`.
-  Duplicate path → activate the existing tab.
-- `closeTab(index)` (× / middle-click / `Ctrl+W`), `closeAllTabs()`; `closeModel` becomes
-  "close current tab".
-- `activateTab` as above; `currentChanged` calls it.
-- Preferences fan out to every tab's viewport.
-- `Ctrl+Tab` / `Ctrl+Shift+Tab` shortcuts.
+- **Layout.** The central widget is a `QStackedWidget`: the empty page, or a `QTabWidget`
+  (`modelTabs`: document mode, closable, movable, middle elide, the full path as tooltip). The
+  empty page is a `ModelTab` without a model (`emptyModelTab`) carrying the "Open a STEP file"
+  hint. Its viewport initializes at startup, as the one viewport did before, so the OpenGL check,
+  Help > Graphics Information and `openFileWhenReady` work as they did, and the current tab
+  (`MainWindow::currentTab()`) is never null.
+- **Opening.** Open, Recent, drag-and-drop (now several files), and command-line paths (now all
+  of them) go through `openFile`: a file already open shows its tab; while an import runs the
+  others queue (`_openQueue`), each later opening in its own tab, and a file asked for twice is
+  opened once. The tab is created when its import succeeded (`createTab`: connected, with the
+  window's preferences, units, frame-rate overlay and current display style) and loaded at once;
+  `OcctViewport::fitAll` now waits for the view's first `initializeGL` when called before it.
+- **Switching** (`activateTab`): `leaveTab` saves the panels into the tab's
+  `ModelTab::PanelState` (measurements, PMI filter, tree filter and expanded rows, explode
+  distance, "Show unchanged") and ends a face pick; `enterTab` puts the new tab's state back
+  into every panel, re-checks the menu items that follow a tab (`syncActionsToTab`: measure
+  mode, Section View, Exploded View, Sketch, Show Markup, Perspective, display style, PMI
+  labels, Wall Thickness), and updates the title, saved views, unit and crash context.
+  **Per tab now:** the explode distance (new tabs start at 50 %) and the Comparison panel's
+  "Show unchanged", as well as everything the tab's own objects keep (section planes, exploded
+  state, measure mode and witnesses, sketching, PMI visibility, camera, display style).
+  **Until Phase 4:** the check results (Geometry Check, Clashes, Wall Thickness, Comparison) are
+  ended when their tab is left, as they were when another file replaced the model.
+- **Closing.** File > Close (`Ctrl+W`), the tab's ×, and a middle click close one tab; the right
+  neighbor, else the left one, becomes current. File > Close All (`Ctrl+Shift+W`). View > Next
+  File / Previous File (`Ctrl+Tab`, `Ctrl+PgDown` / `Ctrl+Shift+Tab`, `Ctrl+PgUp`) wrap around.
+- **Window-wide:** preferences, measure units and the frame-rate overlay apply to every tab.
+- **Tests.** The `app.main_window` tests reach the view and tools through `currentTab()`;
+  tests that relied on "opening a file again replaces the model" now open a second file. New:
+  `tabsKeepEachFilesState` and `tabsOpenInTurnAndCloseToTheirNeighbor` (queue, duplicate,
+  neighbor on close, middle click, Previous File wrapping, Close All with a running check).
 
 ### Phase 4: background jobs per tab
 

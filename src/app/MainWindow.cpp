@@ -77,12 +77,16 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSettings>
+#include <QStackedWidget>
 #include <QStatusBar>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTimer>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -138,18 +142,38 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
   // One OpenGL driver for every model's viewport (docs/designs/multiple-files.md).
   _graphicDriver = render::OcctViewport::createGraphicDriver();
-  _tab = new ModelTab(_graphicDriver, this);
-  setCentralWidget(_tab);
-  connectTab(_tab);
+  // Each open file is a tab; with none open, the window shows the empty page: a tab without a
+  // model, whose viewport also tells at startup whether OpenGL works.
+  _emptyTab = new ModelTab(_graphicDriver, this);
+  _emptyTab->setObjectName(QStringLiteral("emptyModelTab"));
+  _tab = _emptyTab;
+  connectTab(_emptyTab);
+  connect(_emptyTab->viewport(), &render::OcctViewport::glInitialized, this, &MainWindow::onGlInitialized);
+  _tabs = new QTabWidget(this);
+  _tabs->setObjectName(QStringLiteral("modelTabs"));
+  _tabs->setDocumentMode(true);
+  _tabs->setTabsClosable(true);
+  _tabs->setMovable(true);
+  _tabs->setElideMode(Qt::ElideMiddle);
+  _tabs->tabBar()->setUsesScrollButtons(true);
+  _tabs->tabBar()->installEventFilter(this); // middle-click closes a tab
+  connect(_tabs, &QTabWidget::currentChanged, this,
+          [this](int index) { activateTab(qobject_cast<ModelTab*>(_tabs->widget(index))); });
+  connect(_tabs, &QTabWidget::tabCloseRequested, this,
+          [this](int index) { closeTab(qobject_cast<ModelTab*>(_tabs->widget(index))); });
+  _pages = new QStackedWidget(this);
+  _pages->addWidget(_emptyTab);
+  _pages->addWidget(_tabs);
+  setCentralWidget(_pages);
 
-  // Centered hint shown while no model is loaded.
+  // Centered hint on the empty page.
   _emptyHint = new QLabel(tr("Open a STEP file (%1) or drop one here")
                               .arg(QKeySequence(QKeySequence::Open).toString(QKeySequence::NativeText)),
-                          _tab->viewport());
+                          _emptyTab->viewport());
   _emptyHint->setAlignment(Qt::AlignCenter);
   _emptyHint->setAttribute(Qt::WA_TransparentForMouseEvents);
   _emptyHint->setStyleSheet(QStringLiteral("color: #3c4450; font-size: 15px; background: transparent;"));
-  auto* hintLayout = new QVBoxLayout(_tab->viewport());
+  auto* hintLayout = new QVBoxLayout(_emptyTab->viewport());
   hintLayout->addWidget(_emptyHint);
 
   _glStatus = new QLabel(this);
@@ -167,13 +191,12 @@ void MainWindow::connectTab(ModelTab* tab) {
   connect(tab->measureTool(), &render::MeasureTool::measured, this, &MainWindow::onMeasured);
   connect(tab->measureTool(), &render::MeasureTool::pickProgress, this, &MainWindow::onPickProgress);
   connect(tab->treeModel(), &AssemblyTreeModel::visibilityRequested, this, &MainWindow::setNodeVisible);
-  connect(tab->viewport(), &render::OcctViewport::glInitialized, this, &MainWindow::onGlInitialized);
   connect(tab, &ModelTab::viewportSelectionChanged, this, &MainWindow::onViewportSelectionChanged);
   // After the connection above: the window ignores a note pick's face selection first.
   tab->createMarkupScene();
   // Witnesses and PMI are sized in device pixels: rebuild them on a screen with other scaling.
   connect(tab->viewport(), &render::OcctViewport::devicePixelRatioChanged, this,
-          &MainWindow::onDevicePixelRatioChanged);
+          [this, tab] { onDevicePixelRatioChanged(tab); });
   tab->viewport()->setContextMenuPolicy(Qt::CustomContextMenu);
   connect(tab->viewport(), &QWidget::customContextMenuRequested, this,
           [this](const QPoint& pos) { showContextMenu(_tab->viewport(), pos); });
@@ -279,14 +302,267 @@ MainWindow::~MainWindow() {
   disconnect(_thicknessPanel, nullptr, this, nullptr);
   disconnect(_comparisonPanel, nullptr, this, nullptr);
   disconnect(_markupPanel, nullptr, this, nullptr);
-  // The tab removes its presentations while its viewer exists; nothing of it may reach the
+  disconnect(_tabs, nullptr, this, nullptr);
+  // Each tab removes its presentations while its viewer exists; nothing of it may reach the
   // window meanwhile.
-  for (QObject* object : std::initializer_list<QObject*>{_tab, _tab->viewport(), _tab->markupScene(),
-                                                         _tab->measureTool(), _tab->sectionTool()}) {
+  _tab = nullptr;
+  while (_tabs->count() > 0) {
+    deleteTab(qobject_cast<ModelTab*>(_tabs->widget(0)));
+  }
+  deleteTab(_emptyTab);
+}
+
+// ---------------------------------------------------------------------------------
+// Tabs (docs/designs/multiple-files.md)
+// ---------------------------------------------------------------------------------
+
+int MainWindow::openTabCount() const {
+  return _tabs->count();
+}
+
+std::vector<ModelTab*> MainWindow::allTabs() const {
+  std::vector<ModelTab*> tabs{_emptyTab};
+  for (int i = 0; i < _tabs->count(); ++i) {
+    tabs.push_back(qobject_cast<ModelTab*>(_tabs->widget(i)));
+  }
+  return tabs;
+}
+
+ModelTab* MainWindow::tabForPath(const QString& path) const {
+  const QString canonical = QFileInfo(path).canonicalFilePath();
+  for (int i = 0; i < _tabs->count(); ++i) {
+    auto* tab = qobject_cast<ModelTab*>(_tabs->widget(i));
+    if (!canonical.isEmpty() && QFileInfo(tab->path()).canonicalFilePath() == canonical) {
+      return tab;
+    }
+  }
+  return nullptr;
+}
+
+ModelTab* MainWindow::createTab() {
+  auto* tab = new ModelTab(_graphicDriver, _tabs);
+  connectTab(tab);
+  connect(tab->viewport(), &render::OcctViewport::glInitialized, this,
+          [this, tab](bool ok, const QString& message) { onTabGlInitialized(tab, ok, message); });
+  tab->panelState().measurements.hint = tr("Choose a measurement from the Measure menu.");
+  // What the window applies to every model: preferences, units, display style, frame rate.
+  const ViewPreferences preferences = ViewPreferences::load();
+  tab->viewport()->setBackground(preferences.background);
+  tab->viewport()->setLighting(preferences.lighting);
+  tab->viewport()->setMsaaSamples(preferences.antialiasing ? 4 : 0);
+  tab->viewport()->setShowFrameRate(_frameRateAction->isChecked());
+  if (QAction* style = _styleGroup->checkedAction()) {
+    tab->scene()->setDisplayStyle(static_cast<render::DisplayStyle>(style->data().toInt()));
+  }
+  tab->measureTool()->setDisplayOptions(_measureOptions);
+  tab->thicknessScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
+  tab->comparisonScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
+  return tab;
+}
+
+void MainWindow::onTabGlInitialized(ModelTab* tab, bool ok, const QString& message) {
+  if (!ok) {
+    QMessageBox::critical(this, tr("Graphics Error"), message);
+    return;
+  }
+  tab->scheduleDeclutter(); // the PMI labels were laid out before the view had a size
+}
+
+void MainWindow::activateTab(ModelTab* tab) {
+  ModelTab* target = tab != nullptr ? tab : _emptyTab;
+  if (target == _tab) {
+    return;
+  }
+  leaveTab();
+  _tab = target;
+  _pages->setCurrentWidget(target == _emptyTab ? static_cast<QWidget*>(_emptyTab) : _tabs);
+  if (target != _emptyTab && _tabs->currentWidget() != target) {
+    const QSignalBlocker blocker(_tabs);
+    _tabs->setCurrentWidget(target);
+  }
+  enterTab();
+}
+
+void MainWindow::leaveTab() {
+  ModelTab* tab = _tab;
+  // Until the checks run per tab (Phase 4 of the design), their results belong to the shown
+  // model only, as when a file replaced the previous one.
+  stopGeometryCheck();
+  stopClashCheck();
+  stopThickness();
+  stopComparison();
+  // A face pick waits for a click in this view: it ends with the view.
+  tab->sectionTool()->cancelPick();
+  tab->markupScene()->cancelNotePick();
+  ModelTab::PanelState& state = tab->panelState();
+  state.measurements = _measurements->state();
+  state.pmiFilter = _pmiPanel->filter();
+  state.treeFilter = _treeFilter->text();
+  state.treeExpanded = expandedTreeNodes();
+  state.explodeDistance = _explodePanel->distance();
+  state.showUnchanged = _comparisonPanel->showUnchanged();
+}
+
+void MainWindow::enterTab() {
+  ModelTab* tab = _tab;
+  const ModelTab::PanelState& state = tab->panelState();
+
+  // Assembly tree: the tab's model, filter and expanded rows.
+  showTreeOf(tab);
+  {
+    const QSignalBlocker blocker(_treeFilter);
+    _treeFilter->setText(state.treeFilter);
+  }
+  restoreTreeExpansion(state.treeExpanded);
+  showImportSummaryOf(tab);
+
+  // PMI: the panel shows what the tab's PMI scene shows.
+  _pmiPanel->setModel(tab->pmi());
+  if (tab->pmi()) {
+    std::vector<core::PmiId> hidden;
+    for (const core::PmiItem& item : tab->pmi()->items()) {
+      if (!tab->pmiScene()->isVisible(item.id)) {
+        hidden.push_back(item.id);
+      }
+    }
+    _pmiPanel->setVisible(hidden, false);
+  }
+  _pmiPanel->setFilter(state.pmiFilter);
+  _pmiPanel->selectPmi(tab->pmiScene()->highlighted());
+
+  _sectionPanel->setTool(tab->sectionTool());
+  _measurements->setState(state.measurements); // and so the tab's witnesses
+  _explodePanel->setDistance(state.explodeDistance);
+  _explodePanel->setExploded(tab->isExploded());
+  _explodePanel->setAvailable(!tab->cannotExplode());
+  _comparisonPanel->setShowUnchanged(state.showUnchanged);
+  refreshMarkup();
+  onViewportSelectionChanged(); // the tree and Properties follow the tab's selection
+
+  syncActionsToTab();
+  rebuildSavedViewsMenu();
+  const QString fileName = QFileInfo(tab->path()).fileName();
+  setWindowTitle(fileName.isEmpty()
+                     ? QString::fromUtf8(core::AppName)
+                     : QStringLiteral("%1 — %2").arg(fileName, QString::fromUtf8(core::AppName)));
+  setCrashContext(CrashContext::Model, crashModelContext(tab));
+  statusBar()->clearMessage();
+  updateActions();
+}
+
+void MainWindow::syncActionsToTab() {
+  ModelTab* tab = _tab;
+  const std::optional<core::MeasureMode> mode = tab->measureTool()->mode();
+  for (QAction* action : _measureGroup->actions()) {
+    action->setChecked(mode && action->data().toInt() == int(*mode));
+  }
+  const auto setChecked = [](QAction* action, bool checked) {
+    const QSignalBlocker blocker(action);
+    action->setChecked(checked);
+  };
+  setChecked(_sectionAction, tab->sectionTool()->isActive());
+  setChecked(_explodeAction, tab->isExploded());
+  setChecked(_sketchAction, tab->markupScene()->isSketching());
+  setChecked(_showMarkupAction, tab->markupScene()->isShown());
+  setChecked(_perspectiveAction, tab->viewport()->isPerspective());
+  setChecked(_semanticLabelsAction, tab->pmiScene()->semanticLabelsVisible());
+  setChecked(_thicknessAction, tab->thicknessScene()->isShown());
+  for (QAction* action : _styleGroup->actions()) {
+    setChecked(action, action->data().toInt() == int(tab->scene()->displayStyle()));
+  }
+  _measurements->setHint(mode ? _measurements->state().hint
+                              : tr("Choose a measurement from the Measure menu."));
+}
+
+std::vector<core::NodeId> MainWindow::expandedTreeNodes() const {
+  std::vector<core::NodeId> nodes;
+  QAbstractItemModel* model = _treeView->model();
+  std::vector<QModelIndex> pending{QModelIndex()};
+  while (!pending.empty()) {
+    const QModelIndex parent = pending.back();
+    pending.pop_back();
+    for (int row = 0; row < model->rowCount(parent); ++row) {
+      const QModelIndex index = model->index(row, 0, parent);
+      if (_treeView->isExpanded(index)) {
+        nodes.push_back(_tab->treeModel()->nodeId(_tab->treeProxy()->mapToSource(index)));
+        pending.push_back(index); // only expanded rows show children worth visiting
+      }
+    }
+  }
+  return nodes;
+}
+
+void MainWindow::restoreTreeExpansion(const std::vector<core::NodeId>& nodes) {
+  _treeView->collapseAll();
+  for (const core::NodeId node : nodes) {
+    const QModelIndex index = _tab->treeProxy()->mapFromSource(_tab->treeModel()->indexOf(node));
+    if (index.isValid()) {
+      _treeView->setExpanded(index, true);
+    }
+  }
+}
+
+QString MainWindow::crashModelContext(const ModelTab* tab) const {
+  // What a crash report says about the model: never its name (docs/designs/crash-reporting.md).
+  const std::shared_ptr<const core::AssemblyIndex>& index = tab->model();
+  if (!index) {
+    return QStringLiteral("none");
+  }
+  return QStringLiteral("%1, %2 MB, %3 part instances, %4 unique parts")
+      .arg(QString::fromLatin1(core::displayName(index->document()->format())))
+      .arg(double(QFileInfo(tab->path()).size()) / (1024.0 * 1024.0), 0, 'f', 1)
+      .arg(index->partInstances().size())
+      .arg(index->uniquePartCount());
+}
+
+void MainWindow::closeTab(ModelTab* tab) {
+  const int index = _tabs->indexOf(tab);
+  if (tab == nullptr || index < 0) {
+    return;
+  }
+  if (tab == _tab) {
+    // The neighbor to the right becomes current, else the one to the left, else the empty page.
+    ModelTab* next = nullptr;
+    if (index + 1 < _tabs->count()) {
+      next = qobject_cast<ModelTab*>(_tabs->widget(index + 1));
+    } else if (index > 0) {
+      next = qobject_cast<ModelTab*>(_tabs->widget(index - 1));
+    }
+    activateTab(next);
+  }
+  deleteTab(tab);
+  updateActions();
+  core::releaseFreedMemory();
+}
+
+void MainWindow::closeAllTabs() {
+  activateTab(nullptr);
+  while (_tabs->count() > 0) {
+    deleteTab(qobject_cast<ModelTab*>(_tabs->widget(0)));
+  }
+  updateActions();
+  core::releaseFreedMemory();
+}
+
+void MainWindow::deleteTab(ModelTab* tab) {
+  for (QObject* object :
+       std::initializer_list<QObject*>{tab, tab->viewport(), tab->markupScene(), tab->measureTool(),
+                                       tab->sectionTool(), tab->treeModel()}) {
     disconnect(object, nullptr, this, nullptr);
   }
-  delete _tab;
-  _tab = nullptr;
+  const int index = _tabs->indexOf(tab);
+  if (index >= 0) {
+    const QSignalBlocker blocker(_tabs); // the current tab is already another one
+    _tabs->removeTab(index);
+  }
+  delete tab;
+}
+
+void MainWindow::showNeighborTab(int step) {
+  const int count = _tabs->count();
+  if (count > 1) {
+    _tabs->setCurrentIndex((_tabs->currentIndex() + step + count) % count);
+  }
 }
 
 // ---------------------------------------------------------------------------------
@@ -512,12 +788,14 @@ void MainWindow::createDocks() {
           [this] { deleteMarkup(_markupPanel->selectedIds()); });
 }
 
-void MainWindow::onDevicePixelRatioChanged() {
-  syncMeasurementWitnesses();
-  _tab->pmiScene()->setDevicePixelRatio(_tab->viewport()->devicePixelRatioF());
-  _tab->markupScene()->refresh();
-  _tab->viewport()->invalidateScene();
-  _tab->declutterPmi(); // the rebuilt labels start from their base positions
+void MainWindow::onDevicePixelRatioChanged(ModelTab* tab) {
+  if (tab == _tab) {
+    syncMeasurementWitnesses(); // another tab's are rebuilt when it is shown again
+  }
+  tab->pmiScene()->setDevicePixelRatio(tab->viewport()->devicePixelRatioF());
+  tab->markupScene()->refresh();
+  tab->viewport()->invalidateScene();
+  tab->declutterPmi(); // the rebuilt labels start from their base positions
 }
 
 // Draws every checked result's witness while the Measurements panel is open; the one the
@@ -546,6 +824,9 @@ void MainWindow::createActions() {
   connect(_recentMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildRecentMenu);
   _closeAction = fileMenu->addAction(tr("&Close"), this, &MainWindow::closeModel);
   _closeAction->setShortcut(QKeySequence::Close);
+  _closeAction->setStatusTip(tr("Close the current file's tab"));
+  _closeAllAction = fileMenu->addAction(tr("Close A&ll"), this, &MainWindow::closeAllTabs);
+  _closeAllAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
   _compareAction = fileMenu->addAction(tr("Compare &With..."), this, &MainWindow::compareWithDialog);
   _compareAction->setStatusTip(tr("Open another revision of this model and show what changed"));
   fileMenu->addSeparator();
@@ -624,6 +905,7 @@ void MainWindow::createActions() {
     action->setCheckable(true);
     action->setShortcut(namedStyle.key);
     action->setChecked(namedStyle.style == _tab->scene()->displayStyle());
+    action->setData(int(namedStyle.style)); // for a tab's style, see syncActionsToTab
     _styleGroup->addAction(action);
     const render::DisplayStyle style = namedStyle.style;
     connect(action, &QAction::triggered, this, [this, style] {
@@ -682,9 +964,23 @@ void MainWindow::createActions() {
     preferences.save();
     applyViewPreferences(preferences);
   });
-  QAction* frameRate = viewMenu->addAction(tr("Show Frame &Rate"));
-  frameRate->setCheckable(true);
-  connect(frameRate, &QAction::toggled, this, [this](bool on) { _tab->viewport()->setShowFrameRate(on); });
+  _frameRateAction = viewMenu->addAction(tr("Show Frame &Rate"));
+  _frameRateAction->setCheckable(true);
+  connect(_frameRateAction, &QAction::toggled, this, [this](bool on) {
+    for (ModelTab* tab : allTabs()) {
+      tab->viewport()->setShowFrameRate(on);
+    }
+  });
+
+  viewMenu->addSeparator();
+  _nextTabAction = viewMenu->addAction(tr("Ne&xt File"), this, [this] { showNeighborTab(1); });
+  _nextTabAction->setShortcuts(
+      {QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageDown)});
+  _nextTabAction->setStatusTip(tr("Show the next open file's tab"));
+  _previousTabAction = viewMenu->addAction(tr("Pre&vious File"), this, [this] { showNeighborTab(-1); });
+  _previousTabAction->setShortcuts(
+      {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageUp)});
+  _previousTabAction->setStatusTip(tr("Show the previous open file's tab"));
 
   viewMenu->addSeparator();
   QMenu* panels = viewMenu->addMenu(tr("&Panels"));
@@ -846,9 +1142,11 @@ void MainWindow::createMeasureMenu() {
 
 void MainWindow::applyMeasureOptions() {
   // New results use the new units; existing results keep the text they were measured with.
-  _tab->measureTool()->setDisplayOptions(_measureOptions);
-  _tab->thicknessScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
-  _tab->comparisonScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
+  for (ModelTab* tab : allTabs()) {
+    tab->measureTool()->setDisplayOptions(_measureOptions);
+    tab->thicknessScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
+    tab->comparisonScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
+  }
   if (_tab->comparisonScene()->isShown()) {
     _comparisonPanel->setResult(_tab->comparisonScene()->result(), QFileInfo(_comparisonPath).fileName(),
                                 _measureOptions);
@@ -1491,6 +1789,11 @@ void MainWindow::updateActions() {
   const bool hasModel = _tab->scene()->model() != nullptr;
   const bool hasSelection = hasModel && !selectedNodes().empty();
   _closeAction->setEnabled(hasModel);
+  if (_closeAllAction != nullptr) {
+    _closeAllAction->setEnabled(_tabs->count() > 0);
+    _nextTabAction->setEnabled(_tabs->count() > 1);
+    _previousTabAction->setEnabled(_tabs->count() > 1);
+  }
   if (_compareAction != nullptr) {
     _compareAction->setEnabled(hasModel && !_comparisonJob);
   }
@@ -1550,13 +1853,10 @@ void MainWindow::onGlInitialized(bool ok, const QString& message) {
     return;
   }
   _glStatus->setText(message);
-  setCrashContext(CrashContext::Graphics, _tab->viewport()->glSummary());
+  setCrashContext(CrashContext::Graphics, _emptyTab->viewport()->glSummary());
   _glReady = true;
   applyViewPreferences(ViewPreferences::load());
-  if (!_pendingFile.isEmpty()) {
-    const QString path = std::exchange(_pendingFile, QString());
-    openFile(path);
-  }
+  openNextQueuedFile();
 }
 
 // ---------------------------------------------------------------------------------
@@ -1567,7 +1867,13 @@ void MainWindow::openFileWhenReady(const QString& path) {
   if (_glReady) {
     openFile(path);
   } else {
-    _pendingFile = path;
+    _openQueue.append(path);
+  }
+}
+
+void MainWindow::openNextQueuedFile() {
+  while (!_openQueue.isEmpty() && !_import && _glReady) {
+    openFile(_openQueue.takeFirst());
   }
 }
 
@@ -1582,15 +1888,26 @@ void MainWindow::openFileDialog() {
 }
 
 void MainWindow::openFile(const QString& path) {
-  if (_import) {
-    // A newer request (Open, Recent, a Finder/Explorer double-click) wins: cancel the
-    // current import and open this file once the cancelled one has wound down.
-    _pendingFile = path;
-    _import->cancel();
-    return;
-  }
   if (!QFileInfo::exists(path)) {
     QMessageBox::warning(this, tr("Open File"), tr("The file does not exist:\n%1").arg(path));
+    return;
+  }
+  // A file that is open already is not opened twice: its tab becomes current.
+  if (ModelTab* open = tabForPath(path)) {
+    activateTab(open);
+    statusBar()->showMessage(tr("%1 is already open.").arg(QFileInfo(path).fileName()), 4000);
+    return;
+  }
+  if (_import) {
+    // One import at a time: the others wait their turn, each opening in its own tab.
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    const bool waiting = QFileInfo(_import->path()).canonicalFilePath() == canonical ||
+                         std::any_of(_openQueue.begin(), _openQueue.end(), [&](const QString& queued) {
+                           return QFileInfo(queued).canonicalFilePath() == canonical;
+                         });
+    if (!waiting) {
+      _openQueue.append(path);
+    }
     return;
   }
 
@@ -1636,18 +1953,12 @@ void MainWindow::onImportFinished() {
     QMessageBox::warning(this, tr("Open File"),
                          tr("Could not open %1.\n\n%2").arg(fileName, QString::fromStdString(result.error)));
   } else {
-    // Replace the previous model only once the new one loaded successfully.
+    // The model opens in a tab of its own, made only now that it loaded.
     std::shared_ptr<const core::AssemblyIndex> index = job->index();
-    _tab->transparentParts().clear();
-    resetExplode();      // the new model starts assembled
-    stopGeometryCheck(); // problems belong to the previous model
-    stopClashCheck();
-    stopThickness();
-    stopComparison();
-    _tab->measureTool()->reset();
-    _measurements->clear(); // results belong to the previous model
-    _tab->pmiScene()->clearViewClipping(_tab->viewport()->view());
-    _tab->sectionTool()->reset();
+    ModelTab* tab = createTab();
+    const int tabIndex = _tabs->addTab(tab, fileName);
+    _tabs->setTabToolTip(tabIndex, QDir::toNativeSeparators(job->path()));
+    activateTab(tab); // the panels now show the new, still empty, tab
     _tab->scene()->setModel(index);
     _tab->sectionTool()->setBounds(_tab->scene()->boundingBox(index->roots()));
     _sectionPanel->refresh();
@@ -1664,7 +1975,6 @@ void MainWindow::onImportFinished() {
       _pmiDock->raise();
     }
     render::SceneManager* scene = _tab->scene();
-    _treeFilter->clear();
     _tab->treeModel()->setModel(index, [scene](core::NodeId id) { return scene->isVisible(id); });
     _treeView->expandToDepth(0);
     ModelTab::ImportSummary imported;
@@ -1688,18 +1998,11 @@ void MainWindow::onImportFinished() {
     _tab->setImportSummary(std::move(imported));
     showImportSummaryOf(_tab);
 
-    _emptyHint->hide();
     setWindowTitle(QStringLiteral("%1 — %2").arg(fileName, QString::fromUtf8(core::AppName)));
     addRecentFile(job->path());
     loadModelData(job->path());
-    // What a crash report says about the model: never its name (docs/designs/crash-reporting.md).
-    setCrashContext(CrashContext::Model,
-                    QStringLiteral("%1, %2 MB, %3 part instances, %4 unique parts")
-                        .arg(QString::fromLatin1(core::displayName(index->document()->format())))
-                        .arg(double(QFileInfo(job->path()).size()) / (1024.0 * 1024.0), 0, 'f', 1)
-                        .arg(index->partInstances().size())
-                        .arg(index->uniquePartCount()));
-    _tab->viewport()->fitAll();
+    setCrashContext(CrashContext::Model, crashModelContext(_tab));
+    _tab->viewport()->fitAll(); // once the new tab's view has a size, if it has none yet
     _tab->viewport()->invalidateScene();
 
     QString summary = tr("Loaded %1: %2 part instances, %3 unique parts in %4 s.")
@@ -1719,47 +2022,13 @@ void MainWindow::onImportFinished() {
   job->deleteLater();
   _import = nullptr;
   updateActions();
-  core::releaseFreedMemory(); // the previous model, if one was replaced
+  core::releaseFreedMemory(); // a cancelled or failed import's data
 
-  if (!_pendingFile.isEmpty() && _glReady) {
-    openFile(std::exchange(_pendingFile, QString()));
-  }
+  openNextQueuedFile();
 }
 
 void MainWindow::closeModel() {
-  resetExplode();
-  stopGeometryCheck();
-  stopClashCheck();
-  stopThickness();
-  stopComparison();
-  setMeasureMode(-1);
-  _tab->measureTool()->reset();
-  _measurements->clear();
-  setSectionView(false);
-  setSketching(false);
-  _tab->markupScene()->clear();
-  _tab->markup().clear();
-  _markupPanel->clear();
-  _tab->pmiScene()->clearViewClipping(_tab->viewport()->view());
-  _tab->pmiScene()->clear();
-  _pmiPanel->clear();
-  _tab->setPmi(nullptr);
-  _tab->scene()->setModel(nullptr);
-  _treeFilter->clear();
-  _tab->treeModel()->setModel(nullptr, {});
-  _tab->setImportSummary({});
-  _properties->clear();
-  _messages->clear();
-  _tab->transparentParts().clear();
-  _unitStatus->clear();
-  _tab->clearStoredData(); // its path, saved views, materials, part colors and markup
-  setCrashContext(CrashContext::Model, QStringLiteral("none"));
-  rebuildSavedViewsMenu();
-  _emptyHint->show();
-  setWindowTitle(QString::fromUtf8(core::AppName));
-  _tab->viewport()->invalidateScene();
-  updateActions();
-  core::releaseFreedMemory();
+  closeTab(_tab); // nothing for the empty page
 }
 
 void MainWindow::addRecentFile(const QString& path) {
@@ -1794,17 +2063,39 @@ void MainWindow::rebuildRecentMenu() {
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
   const QList<QUrl> urls = event->mimeData()->urls();
-  if (urls.size() == 1 && urls.front().isLocalFile() && isCadFile(urls.front().toLocalFile())) {
+  if (std::any_of(urls.begin(), urls.end(),
+                  [](const QUrl& url) { return url.isLocalFile() && isCadFile(url.toLocalFile()); })) {
     event->acceptProposedAction();
   }
 }
 
 void MainWindow::dropEvent(QDropEvent* event) {
-  const QList<QUrl> urls = event->mimeData()->urls();
-  if (!urls.isEmpty()) {
-    event->acceptProposedAction();
-    openFile(urls.front().toLocalFile());
+  // Each model file opens in its own tab, in the order dropped.
+  bool any = false;
+  for (const QUrl& url : event->mimeData()->urls()) {
+    if (url.isLocalFile() && isCadFile(url.toLocalFile())) {
+      openFile(url.toLocalFile());
+      any = true;
+    }
   }
+  if (any) {
+    event->acceptProposedAction();
+  }
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+  // A middle click on a tab closes it, as in browsers.
+  if (watched == _tabs->tabBar() && event->type() == QEvent::MouseButtonRelease) {
+    const auto* mouse = static_cast<QMouseEvent*>(event);
+    if (mouse->button() == Qt::MiddleButton) {
+      const int index = _tabs->tabBar()->tabAt(mouse->position().toPoint());
+      if (index >= 0) {
+        closeTab(qobject_cast<ModelTab*>(_tabs->widget(index)));
+        return true;
+      }
+    }
+  }
+  return QMainWindow::eventFilter(watched, event);
 }
 
 // ---------------------------------------------------------------------------------
@@ -2852,9 +3143,11 @@ void MainWindow::showPreferences() {
 }
 
 void MainWindow::applyViewPreferences(const ViewPreferences& preferences) {
-  _tab->viewport()->setBackground(preferences.background);
-  _tab->viewport()->setLighting(preferences.lighting);
-  _tab->viewport()->setMsaaSamples(preferences.antialiasing ? 4 : 0);
+  for (ModelTab* tab : allTabs()) {
+    tab->viewport()->setBackground(preferences.background);
+    tab->viewport()->setLighting(preferences.lighting);
+    tab->viewport()->setMsaaSamples(preferences.antialiasing ? 4 : 0);
+  }
   if (_antialiasingAction != nullptr && _antialiasingAction->isChecked() != preferences.antialiasing) {
     const QSignalBlocker blocker(_antialiasingAction);
     _antialiasingAction->setChecked(preferences.antialiasing);
@@ -2869,8 +3162,8 @@ void MainWindow::showGraphicsInfo() {
   auto* text = new QPlainTextEdit(&dialog);
   text->setReadOnly(true);
   text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-  const QString info = _tab->viewport()->isGlReady()
-                           ? _tab->viewport()->glInfo()
+  const QString info = _emptyTab->viewport()->isGlReady()
+                           ? _emptyTab->viewport()->glInfo()
                            : tr("OpenGL was not initialized; the 3D view is unavailable.");
   text->setPlainText(info);
 
@@ -2888,7 +3181,7 @@ void MainWindow::showGraphicsInfo() {
 void MainWindow::showAbout() {
   AboutDialog dialog(this);
   if (_tab->viewport() != nullptr) {
-    dialog.setGraphicsInfo(_tab->viewport()->glInfo());
+    dialog.setGraphicsInfo(_emptyTab->viewport()->glInfo());
   }
   dialog.exec();
 }
