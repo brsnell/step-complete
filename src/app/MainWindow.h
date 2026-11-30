@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/ModelTab.h"
 #include "app/PropertiesPanel.h"
 #include "app/UserViews.h"
 #include "core/AssemblyIndex.h"
@@ -11,10 +12,13 @@
 #include "core/PartsList.h"
 #include "core/PmiModel.h"
 
+#include <Graphic3d_GraphicDriver.hxx>
+
 #include <QColor>
 #include <QMainWindow>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 
 #include <map>
 #include <memory>
@@ -30,6 +34,8 @@ class QModelIndex;
 class QListWidget;
 class QMenu;
 class QProgressDialog;
+class QStackedWidget;
+class QTabWidget;
 class QTimer;
 class QTreeView;
 
@@ -76,6 +82,12 @@ public:
   // Opens the file as soon as the 3D view is ready (used for command-line arguments).
   void openFileWhenReady(const QString& path);
 
+  // --- Open files (docs/designs/multiple-files.md) -------------------------------------
+  // The tab whose model the window shows: one of the open files, or the empty page (a tab
+  // without a model) when none is open. Never null.
+  ModelTab* currentTab() const { return _tab; }
+  int openTabCount() const;
+
   // Exports the visible (or selected) parts in the background, with a progress dialog: what
   // File > Export Geometry does once its dialogs are answered. 'path' is the file, or the folder
   // for one STL per part. Does nothing while another export runs.
@@ -91,7 +103,7 @@ public:
   // under a name (replacing a view of that name), and restore a view by its position.
   bool saveCurrentViewAs(const QString& name);
   void restoreUserView(int index);
-  const std::vector<UserView>& userViews() const { return _userViews; }
+  const std::vector<UserView>& userViews() const { return _tab->userViews(); }
 
   // --- Materials (docs/designs/material-density.md) ------------------------------------
   // What Measure > Set Material and Clear Material do: give the part definitions below 'nodes'
@@ -139,7 +151,7 @@ public:
   // tools that work on the assembled model); off, put them back. Does nothing without a model
   // that can explode.
   void setExploded(bool on);
-  bool isExploded() const { return _exploded; }
+  bool isExploded() const { return _tab->isExploded(); }
   // 0 to 100 %, as the panel's slider; moves the parts at once when exploded.
   void setExplodeDistance(int percent);
   int explodeDistance() const;
@@ -147,8 +159,8 @@ public:
   // --- Markup (docs/designs/markup.md) -------------------------------------------------
   // The open model's notes and strokes, kept in the per-model store. Each change is written at
   // once and shown in the view and the Markup panel.
-  const core::Markup& markup() const { return _markup; }
-  render::MarkupScene* markupScene() const { return _markupScene; }
+  const core::Markup& markup() const { return _tab->markup(); }
+  render::MarkupScene* markupScene() const { return _tab->markupScene(); }
   // Returns the new item's id, or 0 (no model, or a note without text).
   int addMarkupNote(const core::MarkupNote& note);
   int addMarkupStroke(const core::MarkupStroke& stroke);
@@ -169,6 +181,38 @@ protected:
 private:
   void createActions();
   void createDocks();
+  void connectTab(ModelTab* tab);
+
+  // --- Tabs ---------------------------------------------------------------------
+  std::vector<ModelTab*> allTabs() const; // the empty page first
+  ModelTab* tabForPath(const QString& path) const;
+  // A tab for a new model: connected, with the window's preferences, units and style.
+  ModelTab* createTab();
+  void onTabGlInitialized(ModelTab* tab, bool ok, const QString& message);
+  QString aboutTab(const ModelTab* tab, const QString& message) const;
+  // Shows the tab's checks in the Geometry Check, Clashes, Wall Thickness and Comparison panels.
+  void showChecksOf(ModelTab* tab);
+  // Makes 'tab' (null: the empty page) current: the panels save the previous tab's state into
+  // it and show the new one's.
+  void activateTab(ModelTab* tab);
+  void leaveTab();
+  void enterTab();
+  void syncActionsToTab(); // check marks that follow the current tab
+  std::vector<core::NodeId> expandedTreeNodes() const;
+  void restoreTreeExpansion(const std::vector<core::NodeId>& nodes);
+  QString crashModelContext(const ModelTab* tab) const;
+  void closeTab(ModelTab* tab); // a current tab hands over to its neighbor first
+  void closeAllTabs();
+  void closeOtherTabs(ModelTab* keep);
+  void closeTabsToTheRightOf(ModelTab* tab);
+  void showTabMenu(const QPoint& pos); // on the tab bar: close, copy the path, show in folder
+  void deleteTab(ModelTab* tab);       // disconnects, removes and deletes; never the current tab
+  void showNeighborTab(int step);      // +1 next, -1 previous, wrapping around
+  void openNextQueuedFile();
+  // Shows the tab's assembly tree in the Assembly dock (a no-op if it already does).
+  void showTreeOf(ModelTab* tab);
+  // Fills Properties, Import Messages and the unit in the status bar from the tab's import.
+  void showImportSummaryOf(ModelTab* tab);
   void onGlInitialized(bool ok, const QString& message);
 
   // --- Files ------------------------------------------------------------------
@@ -209,32 +253,30 @@ private:
   void measureMassProperties();
   void onMeasured(const core::Measurement& measurement);
   void syncMeasurementWitnesses();
-  void onDevicePixelRatioChanged();
-  void declutterPmi();
+  void onDevicePixelRatioChanged(ModelTab* tab);
   void onPickProgress(int picked, int required);
   void applyMeasureOptions();
 
   // The visible parts below the selection, or every visible part when the selection is empty.
   std::vector<core::NodeId> visiblePartsOf(const std::vector<core::NodeId>& selection) const;
-  void onGeometryCheckFinished();
+  void onGeometryCheckFinished(ModelTab* tab);
   void showGeometryIssue(int index, bool zoom);
   void stopGeometryCheck(); // cancels a running check and clears the panel and highlight
   void checkClashes();      // asks for the options, then checkClashesWith
   void startClashJob(std::vector<core::NodeId> parts, const core::ClashOptions& options);
-  void onClashCheckFinished();
+  void onClashCheckFinished(ModelTab* tab);
   void showClash(int index, bool zoom);
   void stopClashCheck();
-  void onThicknessFinished();
+  void onThicknessFinished(ModelTab* tab);
   void onThicknessHover();
   void stopThickness(); // cancels, clears the view and the panel, unchecks the menu item
   void compareWithDialog();
   void startComparison(const QString& path, std::shared_ptr<const core::AssemblyIndex> other,
                        double tolerance);
-  void onComparisonFinished();
+  void onComparisonFinished(ModelTab* tab);
   void showChange(int changeIndex, bool zoom);
   void stopComparison(); // cancels, clears the view and the panel
   // The red highlight is shared by the Geometry Check and Clashes panels; each clears only its own.
-  enum class Highlight { None, GeometryIssue, Clash };
   void showHighlight(Highlight owner, const TopoDS_Shape& worldShape);
   void clearHighlight(Highlight owner);
 
@@ -286,28 +328,19 @@ private:
   void applyViewPreferences(const ViewPreferences& preferences);
   void showAbout();
 
-  render::OcctViewport* _viewport = nullptr;
-  std::unique_ptr<render::SceneManager> _scene;
-  AssemblyTreeModel* _treeModel = nullptr;
-  AssemblyFilterProxy* _treeProxy = nullptr;
   QLineEdit* _treeFilter = nullptr;
   QTreeView* _treeView = nullptr;
   QDockWidget* _treeDock = nullptr;
   PropertiesPanel* _properties = nullptr;
   QListWidget* _messages = nullptr;
-  render::MeasureTool* _measureTool = nullptr;
-  std::unique_ptr<render::PmiScene> _pmiScene;
-  std::shared_ptr<const core::PmiModel> _pmi;
   PmiPanel* _pmiPanel = nullptr;
   QDockWidget* _pmiDock = nullptr;
   QAction* _showAllPmiAction = nullptr;
   QAction* _semanticLabelsAction = nullptr;
-  render::SectionTool* _sectionTool = nullptr;
   SectionPanel* _sectionPanel = nullptr;
   QDockWidget* _sectionDock = nullptr;
   QAction* _sectionAction = nullptr;
   QAction* _cancelPickAction = nullptr; // Esc while a section plane waits for a face
-  QTimer* _declutterTimer = nullptr;    // re-lays out PMI labels once the camera settles
   QAction* _antialiasingAction = nullptr;
   QAction* _exportImageAction = nullptr;
   QAction* _exportGeometryAction = nullptr;
@@ -315,10 +348,6 @@ private:
   QAction* _perspectiveAction = nullptr;
   QMenu* _savedViewsMenu = nullptr;
   ModelDataStore _modelStore{ModelDataStore::defaultDirectory()};
-  QString _modelPath;     // the open model's file, for its saved views
-  QJsonObject _modelData; // everything the store keeps for it (views and later features)
-  std::vector<UserView> _userViews;
-  std::map<std::string, core::Material> _materials; // by AssemblyIndex::prototypeId
   QAction* _setMaterialAction = nullptr;
   QAction* _clearMaterialAction = nullptr;
   MeasurementsPanel* _measurements = nullptr;
@@ -329,42 +358,23 @@ private:
   QAction* _checkGeometryAction = nullptr;
   GeometryCheckPanel* _geometryCheck = nullptr;
   QDockWidget* _geometryCheckDock = nullptr;
-  QPointer<GeometryCheckJob> _geometryCheckJob;
-  std::shared_ptr<const core::AssemblyIndex> _checkedIndex; // the model the listed problems are in
   QAction* _checkClashesAction = nullptr;
   ClashPanel* _clashPanel = nullptr;
   QDockWidget* _clashDock = nullptr;
-  QPointer<ClashJob> _clashJob;
-  std::shared_ptr<const core::AssemblyIndex> _clashIndex; // the model the listed clashes are in
-  std::vector<core::NodeId> _clashParts;                  // what the last check covered, for Check Again
-  core::ClashOptions _clashOptions;
-  Highlight _highlight = Highlight::None;
-  std::unique_ptr<render::ThicknessScene> _thicknessScene;
   QAction* _explodeAction = nullptr;
   ExplodePanel* _explodePanel = nullptr;
   QDockWidget* _explodeDock = nullptr;
-  std::optional<core::ExplodeLayout> _explodeLayout;            // computed when first exploded
-  std::weak_ptr<const core::AssemblyIndex> _explodeLayoutModel; // the model it was computed for
-  bool _exploded = false;
-  const core::ExplodeLayout& explodeLayout();
-  void applyExplode();
+  void applyExplode(); // by the panel's distance
   // Puts the parts back before a tool that works on the assembled model starts.
   void collapseExplode();
-  void resetExplode();        // a new model or none: collapsed, layout dropped
-  bool cannotExplode() const; // the shown model's layout is known and moves no part
+  void resetExplode(); // a new model or none: collapsed, layout dropped
   QAction* _thicknessAction = nullptr;
   ThicknessPanel* _thicknessPanel = nullptr;
   QDockWidget* _thicknessDock = nullptr;
-  QPointer<ThicknessJob> _thicknessJob;
   bool _thicknessMarker = false; // the overlay marker shows the thickness readout
-  std::unique_ptr<render::ComparisonScene> _comparisonScene;
   QAction* _compareAction = nullptr;
   ComparisonPanel* _comparisonPanel = nullptr;
   QDockWidget* _comparisonDock = nullptr;
-  QPointer<ComparisonJob> _comparisonJob;
-  QString _comparisonPath; // the other revision's file
-  render::MarkupScene* _markupScene = nullptr;
-  core::Markup _markup;
   MarkupPanel* _markupPanel = nullptr;
   QDockWidget* _markupDock = nullptr;
   QAction* _addNoteAction = nullptr;
@@ -388,18 +398,28 @@ private:
   QAction* _transparentAction = nullptr;
   QAction* _partColorAction = nullptr;
   QAction* _resetPartColorAction = nullptr;
-  std::map<std::string, QColor> _partColors; // by AssemblyIndex::pathId of part instances
-  void choosePartColor();                    // View > Part Color: the dialog, then setPartColor
+  void choosePartColor(); // View > Part Color: the dialog, then setPartColor
   void writePartColors();
   void applyPartColors(); // the stored colors onto the model just loaded
   QAction* _fitSelectionAction = nullptr;
+
+  // The current tab (docs/designs/multiple-files.md): its model, view and data. The empty page
+  // while no file is open, so never null.
+  ModelTab* _tab = nullptr;
+  ModelTab* _emptyTab = nullptr;
+  QTabWidget* _tabs = nullptr;      // one tab per open file
+  QStackedWidget* _pages = nullptr; // the empty page or the tabs
+  QStringList _openQueue;           // files waiting for the import in progress
+  QAction* _closeAllAction = nullptr;
+  QAction* _nextTabAction = nullptr;
+  QAction* _previousTabAction = nullptr;
+  QAction* _frameRateAction = nullptr;
+  OccHandle<Graphic3d_GraphicDriver> _graphicDriver; // shared by every model's viewport
 
   QPointer<ImportJob> _import;
   QPointer<QProgressDialog> _progress;
   QPointer<ExportJob> _export;
   QPointer<QProgressDialog> _exportProgress;
-  QString _pendingFile;
-  std::vector<core::NodeId> _transparentParts;
   QString _crashActivity;
   bool _glReady = false;
   bool _syncingSelection = false;

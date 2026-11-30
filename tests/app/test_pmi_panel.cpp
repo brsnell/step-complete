@@ -95,6 +95,7 @@ private Q_SLOTS:
   void selectionSignals();
   void viewActivation();
   void emptyModel();
+  void filterSurvivesAnotherModel();
 };
 
 void PmiPanelTest::groupsAndCounts() {
@@ -454,6 +455,47 @@ void PmiPanelTest::viewActivation() {
   Q_EMIT tree->activated(view);
   QCOMPARE(activated.count(), 1);
   QCOMPARE(activated.at(0).at(0).toInt(), pmi->views().front().id);
+}
+
+// The filter text and kind are kept per model (docs/designs/multiple-files.md): taken before
+// another model is shown, put back with it.
+void PmiPanelTest::filterSurvivesAnotherModel() {
+  PmiPanel panel;
+  panel.show();
+  panel.setModel(fixtureModel());
+  auto* tree = panel.findChild<QTreeView*>();
+  auto* search = panel.findChild<QLineEdit*>();
+  auto* kind = panel.findChild<QComboBox*>();
+  QVERIFY(tree && search && kind);
+  QAbstractItemModel* shown = tree->model();
+
+  search->setText("flat");
+  kind->setCurrentIndex(kind->findData(PmiTreeModel::TolerancesGroup));
+  const PmiPanel::Filter saved = panel.filter();
+  QCOMPARE(saved.text, QString("flat"));
+  QCOMPARE(saved.kind, int(PmiTreeModel::TolerancesGroup));
+  QCOMPARE(shown->rowCount(), 1);
+
+  // Another model, with no filter.
+  panel.setModel(fixtureModel());
+  panel.setFilter({});
+  QCOMPARE(search->text(), QString());
+  QCOMPARE(kind->currentIndex(), 0);
+  QCOMPARE(shown->rowCount(), 5);
+
+  // Back: the filter applies again, with the matches expanded.
+  QSignalSpy selected(&panel, &PmiPanel::pmiSelected);
+  panel.setModel(fixtureModel());
+  panel.setFilter(saved);
+  QCOMPARE(search->text(), QString("flat"));
+  QCOMPARE(kind->currentData().toInt(), int(PmiTreeModel::TolerancesGroup));
+  QCOMPARE(shown->rowCount(), 1);
+  QVERIFY(tree->isExpanded(shown->index(0, 0)));
+  QCOMPARE(selected.count(), 0);
+
+  // A kind this panel does not offer falls back to all kinds.
+  panel.setFilter({QString(), 12345});
+  QCOMPARE(kind->currentIndex(), 0);
 }
 
 void PmiPanelTest::emptyModel() {

@@ -120,8 +120,8 @@ int main(int argc, char** argv) {
                     QStringLiteral("Use software OpenGL rendering (Linux; for old or broken GPU drivers).")});
   parser.addOption({QStringLiteral("no-crash-handler"),
                     QStringLiteral("Do not write crash reports (for debuggers and sanitizers).")});
-  parser.addPositionalArgument(QStringLiteral("file"), QStringLiteral("STEP file to open."),
-                               QStringLiteral("[file]"));
+  parser.addPositionalArgument(QStringLiteral("files"), QStringLiteral("Model files to open, each in a tab."),
+                               QStringLiteral("[files...]"));
   parser.process(app);
 
   // Crash reports (docs/designs/crash-reporting.md): written locally, shown on the next start.
@@ -143,8 +143,8 @@ int main(int argc, char** argv) {
       dialog.exec();
     });
   }
-  if (!parser.positionalArguments().isEmpty()) {
-    window.openFileWhenReady(parser.positionalArguments().constFirst());
+  for (const QString& path : parser.positionalArguments()) {
+    window.openFileWhenReady(path); // each in its own tab
   }
   // Also flushes file-open events that arrived while the window was being created.
   app.setOpenHandler([&window](const QString& path) { window.openFileWhenReady(path); });

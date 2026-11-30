@@ -143,7 +143,9 @@ A run that is not for a `v*` tag only uploads the packages. It does not publish 
 | Pan | Middle drag, or Shift + left drag |
 | Zoom | Wheel (zooms at the cursor), or Ctrl + left drag |
 | Select | Left click (Shift + click to add) |
-| Open file | `Ctrl+O`, drag and drop, or `StepComplete file.step` |
+| Open files | `Ctrl+O`, drag and drop, or `StepComplete file.step other.stp`; each opens in a tab |
+| Next / previous file | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Close file / all files | `Ctrl+W` (or the tab's ×, or a middle click) / `Ctrl+Shift+W` |
 | Hide / isolate / show all | `H` / `I` / `Shift+H` (also right-click menu) |
 | Toggle transparency | `T` |
 | Part color of selection | `C` (View > Reset Part Color to undo) |

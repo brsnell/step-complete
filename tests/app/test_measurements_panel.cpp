@@ -4,6 +4,7 @@
 #include "app/MeasurementsPanel.h"
 
 #include <QApplication>
+#include <QLabel>
 #include <QMenu>
 #include <QSignalSpy>
 #include <QTest>
@@ -268,6 +269,57 @@ private Q_SLOTS:
   // checks every selected row; fails_when=the menu acts on the clicked row only, or its enable/checked state
   // is wrong; why_new=no test opened showContextMenu; seam=none; no_claim=real mouse right-click delivery
   // (signal emitted directly; offscreen)
+  // Switching to another model's tab and back (docs/designs/multiple-files.md) puts back the
+  // results, their ids and checkboxes, the current row, the expanded rows and the hint.
+  void stateRoundTripsThroughAnotherModel() {
+    MeasurementsPanel panel;
+    panel.addMeasurement(result("10 mm"));
+    panel.addMeasurement(failure());
+    panel.addMeasurement(result("30 mm"));
+    panel.setShown(2, false);
+    auto* tree = panel.findChild<QTreeWidget*>();
+    tree->topLevelItem(0)->setExpanded(false);
+    tree->setCurrentItem(tree->topLevelItem(0));
+    panel.setHint("Distance: pick 1 of 2");
+    const MeasurementsPanel::State saved = panel.state();
+    const std::vector<int> ids = {panel.idAt(0), panel.idAt(1), panel.idAt(2)};
+
+    // Another model's results replace them.
+    panel.clear();
+    panel.addMeasurement(result("other model"));
+    panel.setHint(QString());
+
+    QSignalSpy display(&panel, &MeasurementsPanel::displayChanged);
+    QSignalSpy current(&panel, &MeasurementsPanel::currentChanged);
+    panel.setState(saved);
+    QCOMPARE(display.count(), 1);
+    QCOMPARE(current.count(), 1);
+    QCOMPARE(current.first().first().toInt(), 0);
+
+    QCOMPARE(headlines(panel), (std::vector<std::string>{"10 mm", "Pick two edges or faces", "30 mm"}));
+    QCOMPARE((std::vector<int>{panel.idAt(0), panel.idAt(1), panel.idAt(2)}), ids);
+    QVERIFY(panel.isShown(0));
+    QVERIFY(!panel.isShown(1)); // a failed result has nothing to show
+    QVERIFY(!panel.isShown(2));
+    QCOMPARE(tree->topLevelItem(2)->checkState(0), Qt::Unchecked);
+    QCOMPARE(tree->topLevelItem(0)->checkState(0), Qt::Checked);
+    QCOMPARE(panel.currentIndex(), 0);
+    QVERIFY(!tree->topLevelItem(0)->isExpanded());
+    QVERIFY(tree->topLevelItem(2)->isExpanded());
+    QCOMPARE(tree->topLevelItem(0)->childCount(), 1); // its details came back too
+    QCOMPARE(panel.findChild<QLabel*>()->text(), QString("Distance: pick 1 of 2"));
+
+    // New results keep counting from the restored ids, so witnesses never share one.
+    panel.addMeasurement(result("40 mm"));
+    QVERIFY(panel.idAt(3) > ids[2]);
+
+    // The checkboxes still drive the restored results.
+    display.clear();
+    tree->topLevelItem(2)->setCheckState(0, Qt::Checked);
+    QVERIFY(panel.isShown(2));
+    QCOMPARE(display.count(), 1);
+  }
+
   void contextMenuShowsAndHidesTheSelection() {
     MeasurementsPanel panel;
     auto* tree = panel.findChild<QTreeWidget*>();

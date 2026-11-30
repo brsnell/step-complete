@@ -393,6 +393,43 @@ private Q_SLOTS:
     QCOMPARE(spin(2)->value(), 10.0);
   }
 
+  // The panel follows another model's planes (docs/designs/multiple-files.md): it shows them,
+  // edits them, and no longer hears from the model it showed before.
+  void setModelFollowsAnotherModel() {
+    FakeSectionModel other;
+    other.setBox(10.0, 10.0, 10.0);
+    SectionPlane plane = other.plane(1);
+    plane.enabled = true;
+    plane.offset = 2.0;
+    other.setPlane(1, plane);
+
+    enable(0)->setChecked(true); // on the first model
+    _changed->clear();
+    _panel->setModel(&other);
+    QCOMPARE(_panel->model(), static_cast<SectionModel*>(&other));
+    QCOMPARE(_changed->count(), 0); // following a model is not a user change
+    QVERIFY(!enable(0)->isChecked());
+    QVERIFY(enable(1)->isChecked());
+    QCOMPARE(spin(1)->value(), 2.0);
+
+    spin(1)->setValue(7.0);
+    QVERIFY(qFuzzyCompare(other.plane(1).offset, 7.0));
+    QVERIFY(qFuzzyCompare(_tool->plane(1).offset, 30.0)); // the first model kept its plane
+
+    // Changes to the first model no longer reach the panel.
+    SectionPlane first = _tool->plane(2);
+    first.enabled = true;
+    _tool->setPlane(2, first);
+    QVERIFY(!enable(2)->isChecked());
+
+    // And back: the first model's planes, as it left them.
+    _panel->setModel(_tool.get());
+    QVERIFY(enable(0)->isChecked());
+    QVERIFY(!enable(1)->isChecked());
+    QVERIFY(enable(2)->isChecked());
+    QCOMPARE(spin(0)->value(), 50.0);
+  }
+
   void grabScreenshot() {
     const QString dir = qEnvironmentVariable("SC_PANEL_DUMP_DIR");
     if (dir.isEmpty()) {

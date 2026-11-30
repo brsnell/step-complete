@@ -148,7 +148,7 @@ void OcctViewport::configureDefaultSurfaceFormat() {
   QSurfaceFormat::setDefaultFormat(format);
 }
 
-OcctViewport::OcctViewport(QWidget* parent) : QOpenGLWidget(parent) {
+OccHandle<Graphic3d_GraphicDriver> OcctViewport::createGraphicDriver() {
   OccHandle<Aspect_DisplayConnection> display = new Aspect_DisplayConnection();
   OccHandle<OpenGl_GraphicDriver> driver = new OpenGl_GraphicDriver(display, false);
   // Qt swaps buffers and owns the framebuffer; OCCT must render into Qt's FBO.
@@ -156,6 +156,13 @@ OcctViewport::OcctViewport(QWidget* parent) : QOpenGLWidget(parent) {
   driver->ChangeOptions().buffersOpaqueAlpha = true;
   driver->ChangeOptions().useSystemBuffer = false;
   driver->ChangeOptions().contextCompatible = !CoreProfile;
+  return driver;
+}
+
+OcctViewport::OcctViewport(QWidget* parent, const OccHandle<Graphic3d_GraphicDriver>& sharedDriver)
+    : QOpenGLWidget(parent) {
+  const OccHandle<Graphic3d_GraphicDriver> driver =
+      sharedDriver.IsNull() ? createGraphicDriver() : sharedDriver;
 
   _navigationEnd.setSingleShot(true);
   _navigationEnd.setInterval(250);
@@ -310,6 +317,9 @@ void OcctViewport::initializeGL() {
 
   collectGlInfo(glCtx->VersionMajor(), glCtx->VersionMinor());
   _glReady = true;
+  if (std::exchange(_fitAllPending, false)) {
+    _view->FitAll(0.01, false);
+  }
   Q_EMIT glInitialized(true, _glSummary);
 }
 
@@ -588,6 +598,12 @@ void OcctViewport::invalidateScene() {
 }
 
 void OcctViewport::fitAll() {
+  if (!_glReady) {
+    // No window yet, so no aspect ratio: fit once the view has one (a model loaded into a
+    // viewport that has not been shown, e.g. a new tab).
+    _fitAllPending = true;
+    return;
+  }
   _view->FitAll(0.01, false);
   update();
 }

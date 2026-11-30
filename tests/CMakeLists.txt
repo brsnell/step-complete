@@ -54,6 +54,7 @@ add_executable(sc_render_tests
   render/test_thickness_scene.cpp
   render/test_comparison_scene.cpp
   render/test_markup_scene.cpp
+  render/test_multi_viewport.cpp
 )
 target_link_libraries(sc_render_tests PRIVATE sc::render sc_test_support Qt6::Test)
 sc_target_defaults(sc_render_tests)
