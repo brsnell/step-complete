@@ -136,43 +136,20 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   resize(1280, 800);
   setAcceptDrops(true);
 
-  _viewport = new render::OcctViewport(this);
-  setCentralWidget(_viewport);
-  _scene = std::make_unique<render::SceneManager>(_viewport->context());
-  _pmiScene = std::make_unique<render::PmiScene>(_viewport->context());
-  _thicknessScene = std::make_unique<render::ThicknessScene>(_viewport->context(), *_scene);
-  _comparisonScene = std::make_unique<render::ComparisonScene>(_viewport->context(), *_scene);
-  _sectionTool = new render::SectionTool(_viewport, _scene.get(), this);
-  // PMI labels are screen-space boxes: re-separate them once the camera stops moving.
-  _declutterTimer = new QTimer(this);
-  _declutterTimer->setSingleShot(true);
-  _declutterTimer->setInterval(150);
-  connect(_declutterTimer, &QTimer::timeout, this, &MainWindow::declutterPmi);
-  _viewport->installEventFilter(this);
-  _measureTool = new render::MeasureTool(_viewport, _scene.get(), this);
-  connect(_measureTool, &render::MeasureTool::measured, this, &MainWindow::onMeasured);
-  connect(_measureTool, &render::MeasureTool::pickProgress, this, &MainWindow::onPickProgress);
-  connect(_sectionTool, &render::SectionTool::planeChanged, _measureTool,
-          &render::MeasureTool::dropSectionFacePicks);
-  connect(_viewport, &render::OcctViewport::glInitialized, this, &MainWindow::onGlInitialized);
-  connect(_viewport, &render::OcctViewport::selectionChanged, this, &MainWindow::onViewportSelectionChanged);
-  // After the connection above: the window ignores a note pick's face selection first.
-  _markupScene = new render::MarkupScene(_viewport, _scene.get(), this);
-  // Witnesses and PMI are sized in device pixels: rebuild them on a screen with other scaling.
-  connect(_viewport, &render::OcctViewport::devicePixelRatioChanged, this,
-          &MainWindow::onDevicePixelRatioChanged);
-  _viewport->setContextMenuPolicy(Qt::CustomContextMenu);
-  connect(_viewport, &QWidget::customContextMenuRequested, this,
-          [this](const QPoint& pos) { showContextMenu(_viewport, pos); });
+  // One OpenGL driver for every model's viewport (docs/designs/multiple-files.md).
+  _graphicDriver = render::OcctViewport::createGraphicDriver();
+  _tab = new ModelTab(_graphicDriver, this);
+  setCentralWidget(_tab);
+  connectTab(_tab);
 
   // Centered hint shown while no model is loaded.
   _emptyHint = new QLabel(tr("Open a STEP file (%1) or drop one here")
                               .arg(QKeySequence(QKeySequence::Open).toString(QKeySequence::NativeText)),
-                          _viewport);
+                          _tab->viewport());
   _emptyHint->setAlignment(Qt::AlignCenter);
   _emptyHint->setAttribute(Qt::WA_TransparentForMouseEvents);
   _emptyHint->setStyleSheet(QStringLiteral("color: #3c4450; font-size: 15px; background: transparent;"));
-  auto* hintLayout = new QVBoxLayout(_viewport);
+  auto* hintLayout = new QVBoxLayout(_tab->viewport());
   hintLayout->addWidget(_emptyHint);
 
   _glStatus = new QLabel(this);
@@ -183,6 +160,81 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   createDocks();
   createActions();
   updateActions();
+}
+
+// Connects a tab's view and tools to the window. The handlers act on the current tab.
+void MainWindow::connectTab(ModelTab* tab) {
+  connect(tab->measureTool(), &render::MeasureTool::measured, this, &MainWindow::onMeasured);
+  connect(tab->measureTool(), &render::MeasureTool::pickProgress, this, &MainWindow::onPickProgress);
+  connect(tab->viewport(), &render::OcctViewport::glInitialized, this, &MainWindow::onGlInitialized);
+  connect(tab, &ModelTab::viewportSelectionChanged, this, &MainWindow::onViewportSelectionChanged);
+  // After the connection above: the window ignores a note pick's face selection first.
+  tab->createMarkupScene();
+  // Witnesses and PMI are sized in device pixels: rebuild them on a screen with other scaling.
+  connect(tab->viewport(), &render::OcctViewport::devicePixelRatioChanged, this,
+          &MainWindow::onDevicePixelRatioChanged);
+  tab->viewport()->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(tab->viewport(), &QWidget::customContextMenuRequested, this,
+          [this](const QPoint& pos) { showContextMenu(_tab->viewport(), pos); });
+
+  // Plane on a picked face (docs/designs/angled-section-planes.md). One tool owns clicks at a
+  // time: a pick stops measuring, and starting a measurement cancels a pick (setMeasureMode).
+  connect(tab->sectionTool(), &render::SectionTool::pickStarted, this, [this](int index) {
+    collapseExplode(); // the face is picked on the assembled model
+    if (_tab->measureTool()->isActive()) {
+      setMeasureMode(-1); // before the tool makes faces pickable
+    }
+    _tab->markupScene()->cancelNotePick();
+    setSketching(false);
+    statusBar()->showMessage(tr("Click a flat face for plane %1 (Esc cancels).").arg(index + 1));
+    updateActions();
+  });
+  connect(tab->sectionTool(), &render::SectionTool::pickRejected, this, [this] {
+    statusBar()->showMessage(
+        tr("Pick a flat face for plane %1 (Esc cancels).").arg(_tab->sectionTool()->pickingPlane() + 1));
+  });
+  connect(tab->sectionTool(), &render::SectionTool::pickEnded, this, [this](int index, bool picked) {
+    if (picked) {
+      statusBar()->showMessage(tr("Plane %1 is on the picked face.").arg(index + 1), 5000);
+      if (_sectionAction != nullptr) {
+        const QSignalBlocker blocker(_sectionAction);
+        _sectionAction->setChecked(_tab->sectionTool()->isActive());
+      }
+    } else {
+      statusBar()->clearMessage();
+    }
+    _tab->viewport()->invalidateScene();
+    updateActions();
+  });
+  connect(tab->viewport(), &render::OcctViewport::hoverUpdated, this, &MainWindow::onThicknessHover);
+
+  // One tool owns clicks at a time: placing a note stops measuring and the section pick, and
+  // the colored views, whose parts have no faces to pick.
+  connect(tab->markupScene(), &render::MarkupScene::notePickStarted, this, [this] {
+    if (_tab->measureTool()->isActive()) {
+      setMeasureMode(-1);
+    }
+    _tab->sectionTool()->cancelPick();
+    setSketching(false);
+    if (_tab->thicknessScene()->isShown() || _thicknessJob) {
+      stopThickness();
+    }
+    if (_tab->comparisonScene()->isShown() || _comparisonJob) {
+      stopComparison();
+    }
+    statusBar()->showMessage(tr("Click a face to pin the note to (Esc cancels)."));
+    updateActions();
+  });
+  connect(tab->markupScene(), &render::MarkupScene::notePicked, this, &MainWindow::onNotePicked);
+  connect(tab->markupScene(), &render::MarkupScene::notePickEnded, this, [this](bool picked) {
+    if (!picked) {
+      statusBar()->clearMessage();
+    }
+    _tab->viewport()->invalidateScene();
+    updateActions();
+  });
+  connect(tab->markupScene(), &render::MarkupScene::strokeDrawn, this,
+          [this](const core::MarkupStroke& stroke) { addMarkupStroke(stroke); });
 }
 
 MainWindow::~MainWindow() {
@@ -201,17 +253,15 @@ MainWindow::~MainWindow() {
   disconnect(_clashDock->toggleViewAction(), nullptr, this, nullptr);
   disconnect(_thicknessPanel, nullptr, this, nullptr);
   disconnect(_comparisonPanel, nullptr, this, nullptr);
-  disconnect(_viewport, &render::OcctViewport::devicePixelRatioChanged, this, nullptr);
   disconnect(_markupPanel, nullptr, this, nullptr);
-  disconnect(_markupScene, nullptr, this, nullptr);
-  delete _markupScene; // removes the notes and strokes while the viewer exists
-  delete _measureTool; // removes its witnesses while the viewer exists
-  // Presentations must be removed while the viewer still exists.
-  delete _sectionTool; // removes its handles and the parts' clip planes
-  _pmiScene.reset();
-  _thicknessScene.reset(); // gives the parts their own presentations back
-  _comparisonScene.reset();
-  _scene.reset();
+  // The tab removes its presentations while its viewer exists; nothing of it may reach the
+  // window meanwhile.
+  for (QObject* object : std::initializer_list<QObject*>{_tab, _tab->viewport(), _tab->markupScene(),
+                                                         _tab->measureTool(), _tab->sectionTool()}) {
+    disconnect(object, nullptr, this, nullptr);
+  }
+  delete _tab;
+  _tab = nullptr;
 }
 
 // ---------------------------------------------------------------------------------
@@ -279,62 +329,33 @@ void MainWindow::createDocks() {
   connect(_pmiPanel, &PmiPanel::viewActivated, this, &MainWindow::activateSavedView);
   connect(_pmiPanel, &PmiPanel::visibilityRequested, this,
           [this](const std::vector<core::PmiId>& ids, bool visible) {
-            _pmiScene->setVisible(ids, visible);
-            _viewport->invalidateScene();
+            _tab->pmiScene()->setVisible(ids, visible);
+            _tab->viewport()->invalidateScene();
           });
 
-  _sectionPanel = new SectionPanel(_sectionTool, this);
+  _sectionPanel = new SectionPanel(_tab->sectionTool(), this);
   _sectionDock = new QDockWidget(tr("Section"), this);
   _sectionDock->setObjectName(QStringLiteral("SectionDock"));
   _sectionDock->setWidget(_sectionPanel);
   addDockWidget(Qt::RightDockWidgetArea, _sectionDock);
   _sectionDock->hide();
   connect(_sectionPanel, &SectionPanel::sectionChanged, this, [this] {
-    if (_sectionTool->isActive()) {
+    if (_tab->sectionTool()->isActive()) {
       collapseExplode(); // a plane cuts the assembled model
     }
     if (_sectionAction != nullptr) {
       const QSignalBlocker blocker(_sectionAction);
-      _sectionAction->setChecked(_sectionTool->isActive());
+      _sectionAction->setChecked(_tab->sectionTool()->isActive());
     }
-    _viewport->invalidateScene();
+    _tab->viewport()->invalidateScene();
   });
 
-  // Plane on a picked face (docs/designs/angled-section-planes.md). One tool owns clicks at a
-  // time: a pick stops measuring, and starting a measurement cancels a pick (setMeasureMode).
-  connect(_sectionTool, &render::SectionTool::pickStarted, this, [this](int index) {
-    collapseExplode(); // the face is picked on the assembled model
-    if (_measureTool->isActive()) {
-      setMeasureMode(-1); // before the tool makes faces pickable
-    }
-    _markupScene->cancelNotePick();
-    setSketching(false);
-    statusBar()->showMessage(tr("Click a flat face for plane %1 (Esc cancels).").arg(index + 1));
-    updateActions();
-  });
-  connect(_sectionTool, &render::SectionTool::pickRejected, this, [this] {
-    statusBar()->showMessage(
-        tr("Pick a flat face for plane %1 (Esc cancels).").arg(_sectionTool->pickingPlane() + 1));
-  });
-  connect(_sectionTool, &render::SectionTool::pickEnded, this, [this](int index, bool picked) {
-    if (picked) {
-      statusBar()->showMessage(tr("Plane %1 is on the picked face.").arg(index + 1), 5000);
-      if (_sectionAction != nullptr) {
-        const QSignalBlocker blocker(_sectionAction);
-        _sectionAction->setChecked(_sectionTool->isActive());
-      }
-    } else {
-      statusBar()->clearMessage();
-    }
-    _viewport->invalidateScene();
-    updateActions();
-  });
   _cancelPickAction = new QAction(tr("Cancel Face Pick"), this);
   _cancelPickAction->setShortcut(Qt::Key_Escape); // never enabled together with Stop Measuring
   _cancelPickAction->setEnabled(false);
   connect(_cancelPickAction, &QAction::triggered, this, [this] {
-    _sectionTool->cancelPick();
-    _markupScene->cancelNotePick();
+    _tab->sectionTool()->cancelPick();
+    _tab->markupScene()->cancelNotePick();
     setSketching(false);
   });
   addAction(_cancelPickAction);
@@ -389,7 +410,7 @@ void MainWindow::createDocks() {
     }
   });
   connect(_clashPanel, &ClashPanel::rerunRequested, this, [this] {
-    if (_clashIndex && _clashIndex == _scene->model() && !_clashJob) {
+    if (_clashIndex && _clashIndex == _tab->scene()->model() && !_clashJob) {
       startClashJob(_clashParts, _clashOptions);
     }
   });
@@ -410,10 +431,9 @@ void MainWindow::createDocks() {
     }
   });
   connect(_thicknessPanel, &ThicknessPanel::limitsChanged, this, [this](double thin, double thick) {
-    _thicknessScene->setLimits(thin, thick);
-    _viewport->invalidateScene();
+    _tab->thicknessScene()->setLimits(thin, thick);
+    _tab->viewport()->invalidateScene();
   });
-  connect(_viewport, &render::OcctViewport::hoverUpdated, this, &MainWindow::onThicknessHover);
 
   _comparisonPanel = new ComparisonPanel(this);
   _comparisonDock = new QDockWidget(tr("Comparison"), this);
@@ -432,8 +452,8 @@ void MainWindow::createDocks() {
     statusBar()->showMessage(tr("Comparison ended."), 4000);
   });
   connect(_comparisonPanel, &ComparisonPanel::compareAgainRequested, this, [this](double tolerance) {
-    if (_comparisonScene->isShown() && !_comparisonJob) {
-      startComparison(_comparisonPath, _comparisonScene->other(), tolerance);
+    if (_tab->comparisonScene()->isShown() && !_comparisonJob) {
+      startComparison(_comparisonPath, _tab->comparisonScene()->other(), tolerance);
     }
   });
   connect(_comparisonPanel, &ComparisonPanel::changeChosen, this,
@@ -459,11 +479,11 @@ void MainWindow::createDocks() {
   tabifyDockWidget(_pmiDock, _markupDock);
   _markupDock->hide();
   connect(_markupPanel, &MarkupPanel::itemChosen, this, [this](int id) {
-    _markupScene->setEmphasized(id);
-    _viewport->invalidateScene();
+    _tab->markupScene()->setEmphasized(id);
+    _tab->viewport()->invalidateScene();
   });
   connect(_markupPanel, &MarkupPanel::itemActivated, this, [this](int id) {
-    if (_markup.note(id) != nullptr) {
+    if (_tab->markup().note(id) != nullptr) {
       editMarkupNote(id);
     } else {
       zoomToMarkup(id);
@@ -471,49 +491,14 @@ void MainWindow::createDocks() {
   });
   connect(_markupPanel, &MarkupPanel::deleteRequested, this,
           [this] { deleteMarkup(_markupPanel->selectedIds()); });
-
-  // One tool owns clicks at a time: placing a note stops measuring and the section pick, and
-  // the colored views, whose parts have no faces to pick.
-  connect(_markupScene, &render::MarkupScene::notePickStarted, this, [this] {
-    if (_measureTool->isActive()) {
-      setMeasureMode(-1);
-    }
-    _sectionTool->cancelPick();
-    setSketching(false);
-    if (_thicknessScene->isShown() || _thicknessJob) {
-      stopThickness();
-    }
-    if (_comparisonScene->isShown() || _comparisonJob) {
-      stopComparison();
-    }
-    statusBar()->showMessage(tr("Click a face to pin the note to (Esc cancels)."));
-    updateActions();
-  });
-  connect(_markupScene, &render::MarkupScene::notePicked, this, &MainWindow::onNotePicked);
-  connect(_markupScene, &render::MarkupScene::notePickEnded, this, [this](bool picked) {
-    if (!picked) {
-      statusBar()->clearMessage();
-    }
-    _viewport->invalidateScene();
-    updateActions();
-  });
-  connect(_markupScene, &render::MarkupScene::strokeDrawn, this,
-          [this](const core::MarkupStroke& stroke) { addMarkupStroke(stroke); });
-}
-
-void MainWindow::declutterPmi() {
-  if (_pmi && !_pmi->isEmpty() && _pmiScene->semanticLabelsVisible()) {
-    _pmiScene->declutter(_viewport->view());
-    _viewport->invalidateScene();
-  }
 }
 
 void MainWindow::onDevicePixelRatioChanged() {
   syncMeasurementWitnesses();
-  _pmiScene->setDevicePixelRatio(_viewport->devicePixelRatioF());
-  _markupScene->refresh();
-  _viewport->invalidateScene();
-  declutterPmi(); // the rebuilt labels start from their base positions
+  _tab->pmiScene()->setDevicePixelRatio(_tab->viewport()->devicePixelRatioF());
+  _tab->markupScene()->refresh();
+  _tab->viewport()->invalidateScene();
+  _tab->declutterPmi(); // the rebuilt labels start from their base positions
 }
 
 // Draws every checked result's witness while the Measurements panel is open; the one the
@@ -524,13 +509,13 @@ void MainWindow::syncMeasurementWitnesses() {
   const bool panelOpen = _measurementsDock->toggleViewAction()->isChecked(); // open, even if tabbed behind
   std::vector<render::MeasureTool::ShownWitness> shown;
   // Witnesses are drawn on the assembled model: hidden while exploded, back on collapse.
-  for (int i = 0; i < static_cast<int>(results.size()) && panelOpen && !_exploded; ++i) {
+  for (int i = 0; i < static_cast<int>(results.size()) && panelOpen && !_tab->isExploded(); ++i) {
     if (_measurements->isShown(i)) {
       shown.push_back({_measurements->idAt(i), results[static_cast<size_t>(i)].witness, i == current});
     }
   }
-  _measureTool->setWitnesses(shown);
-  _viewport->invalidateScene();
+  _tab->measureTool()->setWitnesses(shown);
+  _tab->viewport()->invalidateScene();
 }
 
 void MainWindow::createActions() {
@@ -562,7 +547,7 @@ void MainWindow::createActions() {
   // --- View -----------------------------------------------------------------
   QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
 
-  QAction* fit = viewMenu->addAction(tr("&Fit All"), _viewport, &render::OcctViewport::fitAll);
+  QAction* fit = viewMenu->addAction(tr("&Fit All"), this, [this] { _tab->viewport()->fitAll(); });
   fit->setShortcut(Qt::Key_F);
   _fitSelectionAction = viewMenu->addAction(tr("Fit &Selection"), this, &MainWindow::fitSelection);
   _fitSelectionAction->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F));
@@ -589,13 +574,14 @@ void MainWindow::createActions() {
     action->setShortcut(v.key);
     const V3d_TypeOfOrientation orientation = v.orientation;
     connect(action, &QAction::triggered, this,
-            [this, orientation] { _viewport->setStandardView(orientation); });
+            [this, orientation] { _tab->viewport()->setStandardView(orientation); });
   }
 
   _perspectiveAction = viewMenu->addAction(tr("&Perspective Projection"));
   _perspectiveAction->setCheckable(true);
   _perspectiveAction->setShortcut(Qt::Key_P);
-  connect(_perspectiveAction, &QAction::toggled, _viewport, &render::OcctViewport::setPerspective);
+  connect(_perspectiveAction, &QAction::toggled, this,
+          [this](bool on) { _tab->viewport()->setPerspective(on); });
 
   _savedViewsMenu = viewMenu->addMenu(tr("Sa&ved Views"));
   connect(_savedViewsMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildSavedViewsMenu);
@@ -618,12 +604,12 @@ void MainWindow::createActions() {
     QAction* action = viewMenu->addAction(tr(namedStyle.label));
     action->setCheckable(true);
     action->setShortcut(namedStyle.key);
-    action->setChecked(namedStyle.style == _scene->displayStyle());
+    action->setChecked(namedStyle.style == _tab->scene()->displayStyle());
     _styleGroup->addAction(action);
     const render::DisplayStyle style = namedStyle.style;
     connect(action, &QAction::triggered, this, [this, style] {
-      _scene->setDisplayStyle(style);
-      _viewport->invalidateScene();
+      _tab->scene()->setDisplayStyle(style);
+      _tab->viewport()->invalidateScene();
     });
   }
 
@@ -661,9 +647,9 @@ void MainWindow::createActions() {
   _semanticLabelsAction->setStatusTip(
       tr("Draw annotations that have no graphics in the file as labels, dimension lines and arrows"));
   connect(_semanticLabelsAction, &QAction::toggled, this, [this](bool on) {
-    _pmiScene->setSemanticLabelsVisible(on);
-    _declutterTimer->start();
-    _viewport->invalidateScene();
+    _tab->pmiScene()->setSemanticLabelsVisible(on);
+    _tab->scheduleDeclutter();
+    _tab->viewport()->invalidateScene();
   });
 
   viewMenu->addSeparator();
@@ -679,7 +665,7 @@ void MainWindow::createActions() {
   });
   QAction* frameRate = viewMenu->addAction(tr("Show Frame &Rate"));
   frameRate->setCheckable(true);
-  connect(frameRate, &QAction::toggled, _viewport, &render::OcctViewport::setShowFrameRate);
+  connect(frameRate, &QAction::toggled, this, [this](bool on) { _tab->viewport()->setShowFrameRate(on); });
 
   viewMenu->addSeparator();
   QMenu* panels = viewMenu->addMenu(tr("&Panels"));
@@ -709,7 +695,7 @@ void MainWindow::createMeasureMenu() {
       static_cast<core::MassUnit>(settings.value(MeasureMassUnitKey, int(core::MassUnit::Kilogram)).toInt());
   _measureOptions.angleUnit =
       static_cast<core::AngleUnit>(settings.value(MeasureAngleUnitKey, int(core::AngleUnit::Degree)).toInt());
-  _measureTool->setDisplayOptions(_measureOptions);
+  _tab->measureTool()->setDisplayOptions(_measureOptions);
 
   QMenu* menu = menuBar()->addMenu(tr("&Measure"));
   _measureGroup = new QActionGroup(this);
@@ -841,20 +827,20 @@ void MainWindow::createMeasureMenu() {
 
 void MainWindow::applyMeasureOptions() {
   // New results use the new units; existing results keep the text they were measured with.
-  _measureTool->setDisplayOptions(_measureOptions);
-  _thicknessScene->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
-  _comparisonScene->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
-  if (_comparisonScene->isShown()) {
-    _comparisonPanel->setResult(_comparisonScene->result(), QFileInfo(_comparisonPath).fileName(),
+  _tab->measureTool()->setDisplayOptions(_measureOptions);
+  _tab->thicknessScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
+  _tab->comparisonScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
+  if (_tab->comparisonScene()->isShown()) {
+    _comparisonPanel->setResult(_tab->comparisonScene()->result(), QFileInfo(_comparisonPath).fileName(),
                                 _measureOptions);
-    _viewport->invalidateScene();
+    _tab->viewport()->invalidateScene();
   }
-  if (_thicknessScene->isShown()) {
+  if (_tab->thicknessScene()->isShown()) {
     const double thin = _thicknessPanel->thinLimit();
     const double thick = _thicknessPanel->thickLimit();
-    _thicknessPanel->setResult(*_thicknessScene->result(), _measureOptions);
+    _thicknessPanel->setResult(*_tab->thicknessScene()->result(), _measureOptions);
     _thicknessPanel->setLimits(thin, thick);
-    _viewport->invalidateScene();
+    _tab->viewport()->invalidateScene();
   }
   statusBar()->showMessage(tr("New measurements use %1, %n decimal(s).", nullptr, _measureOptions.decimals)
                                .arg(QString::fromUtf8(core::displayName(_measureOptions.lengthUnit).data())),
@@ -864,7 +850,7 @@ void MainWindow::applyMeasureOptions() {
 void MainWindow::setMeasureMode(int mode) {
   std::optional<core::MeasureMode> newMode =
       mode < 0 ? std::nullopt : std::optional<core::MeasureMode>(static_cast<core::MeasureMode>(mode));
-  if (newMode && !_scene->model()) {
+  if (newMode && !_tab->scene()->model()) {
     statusBar()->showMessage(tr("Open a model to measure."), 4000);
     newMode.reset();
   } else if (newMode && isMeshModel()) {
@@ -875,16 +861,16 @@ void MainWindow::setMeasureMode(int mode) {
     action->setChecked(newMode && action->data().toInt() == mode);
   }
   if (newMode) {
-    collapseExplode();          // measuring works on the assembled model
-    _sectionTool->cancelPick(); // one tool owns clicks at a time
-    _markupScene->cancelNotePick();
+    collapseExplode();                 // measuring works on the assembled model
+    _tab->sectionTool()->cancelPick(); // one tool owns clicks at a time
+    _tab->markupScene()->cancelNotePick();
     setSketching(false);
     // Measuring picks faces, edges and vertices, which the thickness colors do not offer.
-    if (_thicknessScene->isShown() || _thicknessJob) {
+    if (_tab->thicknessScene()->isShown() || _thicknessJob) {
       stopThickness();
       statusBar()->showMessage(tr("Wall thickness view turned off to measure."), 4000);
     }
-    if (_comparisonScene->isShown() || _comparisonJob) {
+    if (_tab->comparisonScene()->isShown() || _comparisonJob) {
       stopComparison();
       statusBar()->showMessage(tr("Comparison ended to measure."), 4000);
     }
@@ -894,7 +880,7 @@ void MainWindow::setMeasureMode(int mode) {
     _syncingSelection = false;
     _measurementsDock->show();
   }
-  _measureTool->setMode(newMode);
+  _tab->measureTool()->setMode(newMode);
   if (!newMode) {
     _measurements->setHint(tr("Choose a measurement from the Measure menu."));
     statusBar()->clearMessage();
@@ -903,7 +889,7 @@ void MainWindow::setMeasureMode(int mode) {
 }
 
 void MainWindow::onPickProgress(int picked, int required) {
-  const auto mode = _measureTool->mode();
+  const auto mode = _tab->measureTool()->mode();
   if (!mode) {
     return;
   }
@@ -933,7 +919,7 @@ void MainWindow::onMeasured(const core::Measurement& measurement) {
 // cleared, so that case also measures all parts rather than guessing from the picks. Hidden
 // parts are always skipped: what you see is what gets measured.
 std::vector<core::NodeId> MainWindow::visiblePartsOf(const std::vector<core::NodeId>& selection) const {
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   std::vector<core::NodeId> parts;
   if (!index) {
     return parts;
@@ -948,14 +934,14 @@ std::vector<core::NodeId> MainWindow::visiblePartsOf(const std::vector<core::Nod
     std::sort(parts.begin(), parts.end());
     parts.erase(std::unique(parts.begin(), parts.end()), parts.end());
   }
-  parts.erase(
-      std::remove_if(parts.begin(), parts.end(), [this](core::NodeId id) { return !_scene->isVisible(id); }),
-      parts.end());
+  parts.erase(std::remove_if(parts.begin(), parts.end(),
+                             [this](core::NodeId id) { return !_tab->scene()->isVisible(id); }),
+              parts.end());
   return parts;
 }
 
 void MainWindow::checkGeometry() {
-  const std::shared_ptr<const core::AssemblyIndex> index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex> index = _tab->scene()->model();
   if (!index) {
     statusBar()->showMessage(tr("Open a model to check its geometry."), 4000);
     return;
@@ -964,7 +950,7 @@ void MainWindow::checkGeometry() {
     return;
   }
   const std::vector<core::NodeId> selection =
-      _measureTool->isActive() ? std::vector<core::NodeId>{} : selectedNodes();
+      _tab->measureTool()->isActive() ? std::vector<core::NodeId>{} : selectedNodes();
   std::vector<core::NodeId> parts = visiblePartsOf(selection);
   if (parts.empty()) {
     statusBar()->showMessage(selection.empty() ? tr("There are no visible parts to check.")
@@ -984,7 +970,7 @@ void MainWindow::checkGeometry() {
   _geometryCheckJob->start();
   trackCrashActivity(_geometryCheckJob);
   updateActions();
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 bool MainWindow::isCheckingGeometry() const {
@@ -997,7 +983,7 @@ void MainWindow::onGeometryCheckFinished() {
     return;
   }
   const core::GeometryCheckResult& result = job->result();
-  if (job->index() == _scene->model()) {
+  if (job->index() == _tab->scene()->model()) {
     _checkedIndex = job->index();
     _geometryCheck->setResult(result, *_checkedIndex);
     statusBar()->showMessage(GeometryCheckPanel::summaryOf(result), 10000);
@@ -1012,10 +998,10 @@ void MainWindow::onGeometryCheckFinished() {
 void MainWindow::showGeometryIssue(int index, bool zoom) {
   const std::vector<core::GeometryIssue>& issues = _geometryCheck->issues();
   const bool panelOpen = _geometryCheckDock->toggleViewAction()->isChecked();
-  if (!panelOpen || !_checkedIndex || _checkedIndex != _scene->model() || index < 0 ||
+  if (!panelOpen || !_checkedIndex || _checkedIndex != _tab->scene()->model() || index < 0 ||
       index >= static_cast<int>(issues.size())) {
     clearHighlight(Highlight::GeometryIssue);
-    _viewport->invalidateScene();
+    _tab->viewport()->invalidateScene();
     return;
   }
   const core::GeometryIssue& issue = issues[static_cast<size_t>(index)];
@@ -1026,14 +1012,14 @@ void MainWindow::showGeometryIssue(int index, bool zoom) {
     BRepBndLib::Add(worldShape, box);
     if (!box.IsVoid()) {
       // A tiny edge would fill the screen: show at least a little of the part around it.
-      const Bnd_Box partBox = _scene->boundingBox({issue.part});
+      const Bnd_Box partBox = _tab->scene()->boundingBox({issue.part});
       if (!partBox.IsVoid()) {
         box.Enlarge(0.05 * std::sqrt(partBox.SquareExtent()));
       }
-      _viewport->view()->FitAll(box, 0.05, false);
+      _tab->viewport()->view()->FitAll(box, 0.05, false);
     }
   }
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 void MainWindow::stopGeometryCheck() {
@@ -1044,7 +1030,7 @@ void MainWindow::stopGeometryCheck() {
 }
 
 void MainWindow::checkClashes() {
-  if (!_scene->model() || _clashJob) {
+  if (!_tab->scene()->model() || _clashJob) {
     return;
   }
   ClashDialog dialog(this);
@@ -1058,7 +1044,7 @@ bool MainWindow::isCheckingClashes() const {
 }
 
 void MainWindow::checkClashesWith(const core::ClashOptions& options) {
-  if (!_scene->model()) {
+  if (!_tab->scene()->model()) {
     statusBar()->showMessage(tr("Open a model to check it for clashes."), 4000);
     return;
   }
@@ -1066,7 +1052,7 @@ void MainWindow::checkClashesWith(const core::ClashOptions& options) {
     return;
   }
   const std::vector<core::NodeId> selection =
-      _measureTool->isActive() ? std::vector<core::NodeId>{} : selectedNodes();
+      _tab->measureTool()->isActive() ? std::vector<core::NodeId>{} : selectedNodes();
   std::vector<core::NodeId> parts = visiblePartsOf(selection);
   if (parts.size() < 2) {
     statusBar()->showMessage(selection.empty()
@@ -1079,7 +1065,7 @@ void MainWindow::checkClashesWith(const core::ClashOptions& options) {
 }
 
 void MainWindow::startClashJob(std::vector<core::NodeId> parts, const core::ClashOptions& options) {
-  const std::shared_ptr<const core::AssemblyIndex> index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex> index = _tab->scene()->model();
   clearHighlight(Highlight::Clash);
   _clashIndex.reset();
   _clashParts = parts;
@@ -1094,7 +1080,7 @@ void MainWindow::startClashJob(std::vector<core::NodeId> parts, const core::Clas
   _clashJob->start();
   trackCrashActivity(_clashJob);
   updateActions();
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 void MainWindow::onClashCheckFinished() {
@@ -1103,7 +1089,7 @@ void MainWindow::onClashCheckFinished() {
     return;
   }
   const core::ClashResult& result = job->result();
-  if (job->index() == _scene->model()) {
+  if (job->index() == _tab->scene()->model()) {
     _clashIndex = job->index();
     _clashPanel->setResult(result, *_clashIndex, _measureOptions);
     statusBar()->showMessage(ClashPanel::summaryOf(result), 10000);
@@ -1118,40 +1104,36 @@ void MainWindow::onClashCheckFinished() {
 void MainWindow::showClash(int index, bool zoom) {
   const std::vector<core::Clash>& clashes = _clashPanel->clashes();
   const bool panelOpen = _clashDock->toggleViewAction()->isChecked();
-  if (!panelOpen || !_clashIndex || _clashIndex != _scene->model() || index < 0 ||
+  if (!panelOpen || !_clashIndex || _clashIndex != _tab->scene()->model() || index < 0 ||
       index >= static_cast<int>(clashes.size())) {
     clearHighlight(Highlight::Clash);
-    _viewport->invalidateScene();
+    _tab->viewport()->invalidateScene();
     return;
   }
   const core::Clash& clash = clashes[static_cast<size_t>(index)];
   showHighlight(Highlight::Clash, clash.witness); // already in world coordinates
-  if (!_measureTool->isActive() && !_sectionTool->isPicking()) {
-    _scene->select({clash.a, clash.b});
+  if (!_tab->measureTool()->isActive() && !_tab->sectionTool()->isPicking()) {
+    _tab->scene()->select({clash.a, clash.b});
     onViewportSelectionChanged(); // the tree and Properties follow
   }
   if (zoom) {
-    Bnd_Box box = _scene->boundingBox({clash.a, clash.b});
+    Bnd_Box box = _tab->scene()->boundingBox({clash.a, clash.b});
     if (!box.IsVoid()) {
-      _viewport->view()->FitAll(box, 0.05, false);
+      _tab->viewport()->view()->FitAll(box, 0.05, false);
     }
   }
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 void MainWindow::showHighlight(Highlight owner, const TopoDS_Shape& worldShape) {
   if (!worldShape.IsNull()) {
     collapseExplode(); // the shape is where the assembled part is
   }
-  _scene->showIssue(worldShape);
-  _highlight = worldShape.IsNull() ? Highlight::None : owner;
+  _tab->setHighlight(owner, worldShape);
 }
 
 void MainWindow::clearHighlight(Highlight owner) {
-  if (_highlight == owner) {
-    _scene->clearIssue();
-    _highlight = Highlight::None;
-  }
+  _tab->clearHighlight(owner);
 }
 
 void MainWindow::stopClashCheck() {
@@ -1167,7 +1149,7 @@ bool MainWindow::isMeasuringThickness() const {
 }
 
 bool MainWindow::isThicknessShown() const {
-  return _thicknessScene->isShown();
+  return _tab->thicknessScene()->isShown();
 }
 
 void MainWindow::showWallThickness(bool on) {
@@ -1177,12 +1159,12 @@ void MainWindow::showWallThickness(bool on) {
   }
   if (!on) {
     stopThickness();
-    _viewport->invalidateScene();
+    _tab->viewport()->invalidateScene();
     return;
   }
-  const std::shared_ptr<const core::AssemblyIndex> index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex> index = _tab->scene()->model();
   const std::vector<core::NodeId> selection =
-      _measureTool->isActive() ? std::vector<core::NodeId>{} : selectedNodes();
+      _tab->measureTool()->isActive() ? std::vector<core::NodeId>{} : selectedNodes();
   std::vector<core::NodeId> parts = visiblePartsOf(selection);
   if (!index || parts.empty()) {
     statusBar()->showMessage(!index              ? tr("Open a model to measure its wall thickness.")
@@ -1215,7 +1197,7 @@ void MainWindow::onThicknessFinished() {
   const std::shared_ptr<const core::ThicknessResult> result = job->result();
   job->deleteLater();
   _thicknessJob = nullptr;
-  if (!result || job->index() != _scene->model()) {
+  if (!result || job->index() != _tab->scene()->model()) {
     stopThickness();
     return;
   }
@@ -1226,42 +1208,42 @@ void MainWindow::onThicknessFinished() {
     statusBar()->showMessage(_thicknessPanel->summary(), 5000);
     return;
   }
-  _thicknessScene->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
-  _thicknessScene->show(result, *job->index());
+  _tab->thicknessScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
+  _tab->thicknessScene()->show(result, *job->index());
   statusBar()->showMessage(_thicknessPanel->summary(), 10000);
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 // While the thickness view is on, the overlay marker shows the thickness under the cursor.
 void MainWindow::onThicknessHover() {
-  if (!_thicknessScene->isShown() || _measureTool->isActive()) {
+  if (!_tab->thicknessScene()->isShown() || _tab->measureTool()->isActive()) {
     return;
   }
-  const OccHandle<AIS_InteractiveContext>& context = _viewport->context();
+  const OccHandle<AIS_InteractiveContext>& context = _tab->viewport()->context();
   std::optional<double> thickness;
   gp_Pnt point;
   if (context->HasDetected()) {
     point = context->MainSelector()->PickedPoint(1);
-    thickness = _thicknessScene->thicknessAt(context->DetectedInteractive(), point,
-                                             _viewport->view()->Camera()->Direction());
+    thickness = _tab->thicknessScene()->thicknessAt(context->DetectedInteractive(), point,
+                                                    _tab->viewport()->view()->Camera()->Direction());
   }
   if (thickness) {
-    _viewport->setOverlayMarker(render::OcctViewport::OverlayMarker{
+    _tab->viewport()->setOverlayMarker(render::OcctViewport::OverlayMarker{
         point, QString::fromStdString(
                    core::formatLength(*thickness, _measureOptions.lengthUnit, _measureOptions.decimals))});
     _thicknessMarker = true;
   } else if (_thicknessMarker) {
-    _viewport->setOverlayMarker(std::nullopt);
+    _tab->viewport()->setOverlayMarker(std::nullopt);
     _thicknessMarker = false;
   }
 }
 
 void MainWindow::stopThickness() {
   delete _thicknessJob; // cancels and waits; its result is not wanted
-  _thicknessScene->clear();
+  _tab->thicknessScene()->clear();
   _thicknessPanel->clear();
   if (_thicknessMarker) {
-    _viewport->setOverlayMarker(std::nullopt);
+    _tab->viewport()->setOverlayMarker(std::nullopt);
     _thicknessMarker = false;
   }
   const QSignalBlocker blocker(_thicknessAction);
@@ -1273,11 +1255,11 @@ bool MainWindow::isComparing() const {
 }
 
 bool MainWindow::isComparisonShown() const {
-  return _comparisonScene->isShown();
+  return _tab->comparisonScene()->isShown();
 }
 
 void MainWindow::compareWithDialog() {
-  if (!_scene->model() || _comparisonJob) {
+  if (!_tab->scene()->model() || _comparisonJob) {
     return;
   }
   QSettings settings;
@@ -1290,7 +1272,7 @@ void MainWindow::compareWithDialog() {
 }
 
 void MainWindow::compareWith(const QString& path) {
-  if (!_scene->model()) {
+  if (!_tab->scene()->model()) {
     statusBar()->showMessage(tr("Open a model to compare it."), 4000);
     return;
   }
@@ -1305,21 +1287,21 @@ void MainWindow::startComparison(const QString& path, std::shared_ptr<const core
   setMeasureMode(-1); // the colored parts cannot be picked for measuring
   stopThickness();    // both views color the parts
   collapseExplode();  // changes are compared and drawn on the assembled model
-  _comparisonScene->clear();
+  _tab->comparisonScene()->clear();
   _comparisonPath = path;
   _comparisonDock->show();
   _comparisonDock->raise();
   _comparisonPanel->setRunning(0, QString());
   core::ComparisonOptions options;
   options.tolerance = tolerance;
-  _comparisonJob = new ComparisonJob(_scene->model(), path, std::move(other), options, this);
+  _comparisonJob = new ComparisonJob(_tab->scene()->model(), path, std::move(other), options, this);
   connect(_comparisonJob, &ComparisonJob::progress, _comparisonPanel, &ComparisonPanel::setRunning);
   connect(_comparisonJob, &ComparisonJob::finished, this, &MainWindow::onComparisonFinished);
   statusBar()->showMessage(tr("Comparing with %1...").arg(QFileInfo(path).fileName()));
   _comparisonJob->start();
   trackCrashActivity(_comparisonJob);
   updateActions();
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 void MainWindow::onComparisonFinished() {
@@ -1331,7 +1313,7 @@ void MainWindow::onComparisonFinished() {
   _comparisonJob = nullptr;
   updateActions();
   const QString name = QFileInfo(job->otherPath()).fileName();
-  if (job->current() != _scene->model()) {
+  if (job->current() != _tab->scene()->model()) {
     _comparisonPanel->clear(); // the model changed meanwhile
     return;
   }
@@ -1346,50 +1328,50 @@ void MainWindow::onComparisonFinished() {
     statusBar()->showMessage(tr("Comparison cancelled."), 4000);
     return;
   }
-  _comparisonScene->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
-  _comparisonScene->show(job->result(), *job->current(), job->other(), job->options().tolerance);
+  _tab->comparisonScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
+  _tab->comparisonScene()->show(job->result(), *job->current(), job->other(), job->options().tolerance);
   _comparisonPanel->setResult(job->result(), name, _measureOptions);
   statusBar()->showMessage(_comparisonPanel->summary(), 10000);
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 void MainWindow::showChange(int changeIndex, bool zoom) {
-  const auto& result = _comparisonScene->result();
+  const auto& result = _tab->comparisonScene()->result();
   if (!result || changeIndex < 0 || changeIndex >= static_cast<int>(result->changes.size())) {
     return;
   }
   const core::PartChange& change = result->changes[static_cast<size_t>(changeIndex)];
   Bnd_Box box;
   if (change.current != core::NoNode) {
-    if (!_measureTool->isActive() && !_sectionTool->isPicking()) {
-      _scene->select({change.current});
+    if (!_tab->measureTool()->isActive() && !_tab->sectionTool()->isPicking()) {
+      _tab->scene()->select({change.current});
       onViewportSelectionChanged(); // the tree and Properties follow
     }
-    box = _scene->boundingBox({change.current});
+    box = _tab->scene()->boundingBox({change.current});
   } else {
-    box = _comparisonScene->ghostBox(changeIndex); // a removed part: only its ghost is shown
+    box = _tab->comparisonScene()->ghostBox(changeIndex); // a removed part: only its ghost is shown
   }
   if (zoom && !box.IsVoid()) {
-    _viewport->view()->FitAll(box, 0.05, false);
+    _tab->viewport()->view()->FitAll(box, 0.05, false);
   }
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 void MainWindow::stopComparison() {
   delete _comparisonJob; // cancels and waits; its result is not wanted
-  _comparisonScene->clear();
+  _tab->comparisonScene()->clear();
   _comparisonPanel->clear();
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 void MainWindow::measureMassProperties() {
-  const std::shared_ptr<const core::AssemblyIndex> index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex> index = _tab->scene()->model();
   if (!index) {
     statusBar()->showMessage(tr("Open a model to measure."), 4000);
     return;
   }
   const std::vector<core::NodeId> selection =
-      _measureTool->isActive() ? std::vector<core::NodeId>{} : selectedNodes();
+      _tab->measureTool()->isActive() ? std::vector<core::NodeId>{} : selectedNodes();
 
   const std::vector<core::NodeId> parts = visiblePartsOf(selection);
   if (parts.empty()) {
@@ -1426,12 +1408,12 @@ void MainWindow::measureMassProperties() {
 }
 
 bool MainWindow::isMeshModel() const {
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   return index && index->document() && core::isMeshFormat(index->document()->format());
 }
 
 QString MainWindow::meshNotice() const {
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   const QString format = index && index->document()
                              ? QString::fromLatin1(core::displayName(index->document()->format()))
                              : QString();
@@ -1452,14 +1434,14 @@ void MainWindow::updateCrashActivity() {
   add(_geometryCheckJob != nullptr, "checking geometry");
   add(_clashJob != nullptr, "checking clashes");
   add(_thicknessJob != nullptr, "measuring wall thickness");
-  add(_thicknessScene->isShown(), "wall thickness view");
+  add(_tab->thicknessScene()->isShown(), "wall thickness view");
   add(_comparisonJob != nullptr, "comparing revisions");
-  add(_comparisonScene->isShown(), "comparison view");
-  add(_measureTool->isActive(), "measuring");
-  add(_sectionTool->isActive(), "section view");
-  add(_exploded, "exploded view");
-  add(_markupScene->isSketching(), "sketching");
-  add(_markupScene->isPickingNote() || _sectionTool->isPicking(), "picking a face");
+  add(_tab->comparisonScene()->isShown(), "comparison view");
+  add(_tab->measureTool()->isActive(), "measuring");
+  add(_tab->sectionTool()->isActive(), "section view");
+  add(_tab->isExploded(), "exploded view");
+  add(_tab->markupScene()->isSketching(), "sketching");
+  add(_tab->markupScene()->isPickingNote() || _tab->sectionTool()->isPicking(), "picking a face");
   const QString text = activity.isEmpty() ? QStringLiteral("viewing") : activity.join(QStringLiteral(", "));
   if (text != _crashActivity) {
     _crashActivity = text;
@@ -1487,7 +1469,7 @@ void MainWindow::openCrashReports() {
 
 void MainWindow::updateActions() {
   updateCrashActivity();
-  const bool hasModel = _scene->model() != nullptr;
+  const bool hasModel = _tab->scene()->model() != nullptr;
   const bool hasSelection = hasModel && !selectedNodes().empty();
   _closeAction->setEnabled(hasModel);
   if (_compareAction != nullptr) {
@@ -1506,24 +1488,25 @@ void MainWindow::updateActions() {
     _clearMaterialAction->setEnabled(hasSelection);
   }
   _showAllAction->setEnabled(hasModel);
-  _showAllPmiAction->setEnabled(_pmi && !_pmi->isEmpty());
-  _semanticLabelsAction->setEnabled(_pmi && !_pmi->isEmpty());
+  _showAllPmiAction->setEnabled(_tab->pmi() && !_tab->pmi()->isEmpty());
+  _semanticLabelsAction->setEnabled(_tab->pmi() && !_tab->pmi()->isEmpty());
   _sectionAction->setEnabled(hasModel);
   // A cheap test here; whether the parts can move apart is computed when the user explodes.
-  _explodeAction->setEnabled(hasModel && _scene->model()->partInstances().size() >= 2 && !cannotExplode());
+  _explodeAction->setEnabled(hasModel && _tab->scene()->model()->partInstances().size() >= 2 &&
+                             !_tab->cannotExplode());
   if (_cancelPickAction != nullptr) {
-    _cancelPickAction->setEnabled(_sectionTool->isPicking() || _markupScene->isPickingNote() ||
-                                  _markupScene->isSketching());
+    _cancelPickAction->setEnabled(_tab->sectionTool()->isPicking() || _tab->markupScene()->isPickingNote() ||
+                                  _tab->markupScene()->isSketching());
   }
   if (_addNoteAction != nullptr) {
     _addNoteAction->setEnabled(hasModel);
     _sketchAction->setEnabled(hasModel);
     _importMarkupAction->setEnabled(hasModel);
-    _exportMarkupAction->setEnabled(hasModel && !_markup.empty());
-    _deleteAllMarkupAction->setEnabled(hasModel && !_markup.empty());
+    _exportMarkupAction->setEnabled(hasModel && !_tab->markup().empty());
+    _deleteAllMarkupAction->setEnabled(hasModel && !_tab->markup().empty());
   }
   if (_stopMeasureAction != nullptr) {
-    _stopMeasureAction->setEnabled(_measureTool->isActive());
+    _stopMeasureAction->setEnabled(_tab->measureTool()->isActive());
     // A mesh file (docs/designs/mesh-import.md) has no exact faces, edges or circles to pick.
     const bool exact = hasModel && !isMeshModel();
     _massPropertiesAction->setEnabled(hasModel);
@@ -1548,7 +1531,7 @@ void MainWindow::onGlInitialized(bool ok, const QString& message) {
     return;
   }
   _glStatus->setText(message);
-  setCrashContext(CrashContext::Graphics, _viewport->glSummary());
+  setCrashContext(CrashContext::Graphics, _tab->viewport()->glSummary());
   _glReady = true;
   applyViewPreferences(ViewPreferences::load());
   if (!_pendingFile.isEmpty()) {
@@ -1636,32 +1619,32 @@ void MainWindow::onImportFinished() {
   } else {
     // Replace the previous model only once the new one loaded successfully.
     std::shared_ptr<const core::AssemblyIndex> index = job->index();
-    _transparentParts.clear();
+    _tab->transparentParts().clear();
     resetExplode();      // the new model starts assembled
     stopGeometryCheck(); // problems belong to the previous model
     stopClashCheck();
     stopThickness();
     stopComparison();
-    _measureTool->reset();
+    _tab->measureTool()->reset();
     _measurements->clear(); // results belong to the previous model
-    _pmiScene->clearViewClipping(_viewport->view());
-    _sectionTool->reset();
-    _scene->setModel(index);
-    _sectionTool->setBounds(_scene->boundingBox(index->roots()));
+    _tab->pmiScene()->clearViewClipping(_tab->viewport()->view());
+    _tab->sectionTool()->reset();
+    _tab->scene()->setModel(index);
+    _tab->sectionTool()->setBounds(_tab->scene()->boundingBox(index->roots()));
     _sectionPanel->refresh();
-    _pmi = job->pmi();
-    _pmiScene->setModel(_pmi, index, _viewport->devicePixelRatioF());
-    _pmiPanel->setModel(_pmi);
+    _tab->setPmi(job->pmi());
+    _tab->pmiScene()->setModel(_tab->pmi(), index, _tab->viewport()->devicePixelRatioF());
+    _pmiPanel->setModel(_tab->pmi());
     {
       const QSignalBlocker blocker(_semanticLabelsAction);
-      _semanticLabelsAction->setChecked(_pmiScene->semanticLabelsVisible()); // auto default per file
+      _semanticLabelsAction->setChecked(_tab->pmiScene()->semanticLabelsVisible()); // auto default per file
     }
-    _declutterTimer->start();
-    if (_pmi && !_pmi->isEmpty()) {
+    _tab->scheduleDeclutter();
+    if (_tab->pmi() && !_tab->pmi()->isEmpty()) {
       _pmiDock->show();
       _pmiDock->raise();
     }
-    render::SceneManager* scene = _scene.get();
+    render::SceneManager* scene = _tab->scene();
     _treeFilter->clear();
     _treeModel->setModel(index, [scene](core::NodeId id) { return scene->isVisible(id); });
     _treeView->expandToDepth(0);
@@ -1697,8 +1680,8 @@ void MainWindow::onImportFinished() {
                         .arg(double(QFileInfo(job->path()).size()) / (1024.0 * 1024.0), 0, 'f', 1)
                         .arg(index->partInstances().size())
                         .arg(index->uniquePartCount()));
-    _viewport->fitAll();
-    _viewport->invalidateScene();
+    _tab->viewport()->fitAll();
+    _tab->viewport()->invalidateScene();
 
     QString summary = tr("Loaded %1: %2 part instances, %3 unique parts in %4 s.")
                           .arg(fileName)
@@ -1731,34 +1714,30 @@ void MainWindow::closeModel() {
   stopThickness();
   stopComparison();
   setMeasureMode(-1);
-  _measureTool->reset();
+  _tab->measureTool()->reset();
   _measurements->clear();
   setSectionView(false);
   setSketching(false);
-  _markupScene->clear();
-  _markup.clear();
+  _tab->markupScene()->clear();
+  _tab->markup().clear();
   _markupPanel->clear();
-  _pmiScene->clearViewClipping(_viewport->view());
-  _pmiScene->clear();
+  _tab->pmiScene()->clearViewClipping(_tab->viewport()->view());
+  _tab->pmiScene()->clear();
   _pmiPanel->clear();
-  _pmi.reset();
-  _scene->setModel(nullptr);
+  _tab->setPmi(nullptr);
+  _tab->scene()->setModel(nullptr);
   _treeFilter->clear();
   _treeModel->setModel(nullptr, {});
   _properties->clear();
   _messages->clear();
-  _transparentParts.clear();
+  _tab->transparentParts().clear();
   _unitStatus->clear();
-  _modelPath.clear();
+  _tab->clearStoredData(); // its path, saved views, materials, part colors and markup
   setCrashContext(CrashContext::Model, QStringLiteral("none"));
-  _modelData = QJsonObject();
-  _userViews.clear();
-  _materials.clear();
-  _partColors.clear();
   rebuildSavedViewsMenu();
   _emptyHint->show();
   setWindowTitle(QString::fromUtf8(core::AppName));
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
   updateActions();
   core::releaseFreedMemory();
 }
@@ -1791,22 +1770,6 @@ void MainWindow::rebuildRecentMenu() {
     _recentMenu->addAction(tr("Clear Recent Files"), this,
                            [] { QSettings().remove(QLatin1String(RecentFilesKey)); });
   }
-}
-
-bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
-  if (watched == _viewport) {
-    switch (event->type()) {
-    case QEvent::MouseButtonRelease:
-    case QEvent::Wheel:
-    case QEvent::Resize:
-    case QEvent::KeyRelease: // standard views, fit
-      _declutterTimer->start();
-      break;
-    default:
-      break;
-    }
-  }
-  return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
@@ -1846,16 +1809,16 @@ void MainWindow::onTreeSelectionChanged() {
   if (_syncingSelection) {
     return;
   }
-  if (_measureTool->isActive()) {
+  if (_tab->measureTool()->isActive()) {
     return; // in measure mode the 3D selection holds picks, not parts
   }
   _syncingSelection = true;
-  if (!_pmiScene->highlighted().empty()) {
-    _pmiScene->highlight({});
+  if (!_tab->pmiScene()->highlighted().empty()) {
+    _tab->pmiScene()->highlight({});
     _pmiPanel->selectPmi({});
   }
-  _scene->select(nodes);
-  _viewport->invalidateScene();
+  _tab->scene()->select(nodes);
+  _tab->viewport()->invalidateScene();
   _syncingSelection = false;
 }
 
@@ -1893,14 +1856,14 @@ bool MainWindow::expandToMatches(const QModelIndex& parent) {
 }
 
 void MainWindow::onViewportSelectionChanged() {
-  if (_syncingSelection || _measureTool->isActive() || _sectionTool->isPicking() ||
-      _markupScene->isPickingNote()) {
+  if (_syncingSelection || _tab->measureTool()->isActive() || _tab->sectionTool()->isPicking() ||
+      _tab->markupScene()->isPickingNote()) {
     return;
   }
   _syncingSelection = true;
   QItemSelection selection;
   QModelIndex first;
-  for (const core::NodeId part : _scene->selectedParts()) {
+  for (const core::NodeId part : _tab->scene()->selectedParts()) {
     // A part the filter hides stays selected in 3D but has no row to select.
     const QModelIndex index = _treeProxy->mapFromSource(_treeModel->indexOf(part));
     if (index.isValid()) {
@@ -1919,17 +1882,17 @@ void MainWindow::onViewportSelectionChanged() {
   _syncingSelection = false;
 
   // A picked annotation: select it in the PMI panel and show what it applies to.
-  const std::vector<core::PmiId> pmi = _pmiScene->selectedPmi();
+  const std::vector<core::PmiId> pmi = _tab->pmiScene()->selectedPmi();
   if (!pmi.empty()) {
     _pmiPanel->selectPmi(pmi);
-    _pmiScene->highlight(pmi);
-    _properties->showPmi(_pmi, pmi);
-    _viewport->invalidateScene();
+    _tab->pmiScene()->highlight(pmi);
+    _properties->showPmi(_tab->pmi(), pmi);
+    _tab->viewport()->invalidateScene();
   } else {
-    if (!_pmiScene->highlighted().empty()) {
-      _pmiScene->highlight({});
+    if (!_tab->pmiScene()->highlighted().empty()) {
+      _tab->pmiScene()->highlight({});
       _pmiPanel->selectPmi({});
-      _viewport->invalidateScene();
+      _tab->viewport()->invalidateScene();
     }
     _properties->showSelection(selectedNodes());
   }
@@ -1942,64 +1905,66 @@ void MainWindow::onViewportSelectionChanged() {
 
 void MainWindow::afterVisibilityChange() {
   _treeModel->refreshVisibility();
-  _markupScene->updateVisibility(); // markup is hidden with its part
-  _viewport->invalidateScene();
+  _tab->markupScene()->updateVisibility(); // markup is hidden with its part
+  _tab->viewport()->invalidateScene();
   updateActions();
 }
 
 void MainWindow::setNodeVisible(core::NodeId node, bool visible) {
-  _scene->setVisible({node}, visible);
+  _tab->scene()->setVisible({node}, visible);
   afterVisibilityChange();
 }
 
 void MainWindow::hideSelected() {
-  _scene->setVisible(selectedNodes(), false);
+  _tab->scene()->setVisible(selectedNodes(), false);
   afterVisibilityChange();
 }
 
 void MainWindow::isolateSelected() {
-  _scene->isolate(selectedNodes());
+  _tab->scene()->isolate(selectedNodes());
   afterVisibilityChange();
 }
 
 void MainWindow::showAll() {
-  _scene->showAll();
+  _tab->scene()->showAll();
   afterVisibilityChange();
 }
 
 void MainWindow::toggleTransparencySelected() {
   const std::vector<core::NodeId> nodes = selectedNodes();
-  if (nodes.empty() || !_scene->model()) {
+  if (nodes.empty() || !_tab->scene()->model()) {
     return;
   }
   // Toggle based on the first selected part: transparent -> opaque, otherwise -> transparent.
-  const auto parts = _scene->model()->partsBelow(nodes.front());
-  const bool makeTransparent = parts.empty() || std::find(_transparentParts.begin(), _transparentParts.end(),
-                                                          parts.front()) == _transparentParts.end();
-  _scene->setTransparency(nodes, makeTransparent ? Transparency : 0.0);
+  const auto parts = _tab->scene()->model()->partsBelow(nodes.front());
+  const bool makeTransparent =
+      parts.empty() || std::find(_tab->transparentParts().begin(), _tab->transparentParts().end(),
+                                 parts.front()) == _tab->transparentParts().end();
+  _tab->scene()->setTransparency(nodes, makeTransparent ? Transparency : 0.0);
   for (const core::NodeId node : nodes) {
-    for (const core::NodeId part : _scene->model()->partsBelow(node)) {
-      _transparentParts.erase(std::remove(_transparentParts.begin(), _transparentParts.end(), part),
-                              _transparentParts.end());
+    for (const core::NodeId part : _tab->scene()->model()->partsBelow(node)) {
+      _tab->transparentParts().erase(
+          std::remove(_tab->transparentParts().begin(), _tab->transparentParts().end(), part),
+          _tab->transparentParts().end());
       if (makeTransparent) {
-        _transparentParts.push_back(part);
+        _tab->transparentParts().push_back(part);
       }
     }
   }
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 void MainWindow::fitSelection() {
-  const Bnd_Box box = _scene->boundingBox(selectedNodes());
+  const Bnd_Box box = _tab->scene()->boundingBox(selectedNodes());
   if (box.IsVoid()) {
     return;
   }
-  _viewport->view()->FitAll(box, 0.05, false);
-  _viewport->invalidateScene();
+  _tab->viewport()->view()->FitAll(box, 0.05, false);
+  _tab->viewport()->invalidateScene();
 }
 
 void MainWindow::showContextMenu(QWidget* source, const QPoint& pos) {
-  if (!_scene->model()) {
+  if (!_tab->scene()->model()) {
     return;
   }
   updateActions();
@@ -2020,85 +1985,69 @@ void MainWindow::showContextMenu(QWidget* source, const QPoint& pos) {
 // ---------------------------------------------------------------------------------
 
 void MainWindow::setSectionView(bool on) {
-  if (on && !_scene->model()) {
+  if (on && !_tab->scene()->model()) {
     statusBar()->showMessage(tr("Open a model to cut it."), 4000);
     on = false;
   }
   if (on) {
     collapseExplode(); // a plane cuts the assembled model
-    if (!_sectionTool->isActive()) {
-      render::SectionPlane first = _sectionTool->plane(0);
+    if (!_tab->sectionTool()->isActive()) {
+      render::SectionPlane first = _tab->sectionTool()->plane(0);
       first.enabled = true;
-      _sectionTool->setPlane(0, first);
+      _tab->sectionTool()->setPlane(0, first);
     }
     _sectionDock->show();
     _sectionDock->raise();
   } else {
-    _sectionTool->reset();
+    _tab->sectionTool()->reset();
   }
   {
     const QSignalBlocker blocker(_sectionAction);
     _sectionAction->setChecked(on);
   }
   _sectionPanel->refresh();
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 // ---------------------------------------------------------------------------------
 // Exploded view (docs/designs/exploded-view.md)
 // ---------------------------------------------------------------------------------
 
-const core::ExplodeLayout& MainWindow::explodeLayout() {
-  // Always the shown model's: a layout computed for another model (or none) is computed again.
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
-  if (!_explodeLayout || _explodeLayoutModel.lock() != index) {
-    _explodeLayout = index ? core::ExplodeLayout(*index) : core::ExplodeLayout();
-    _explodeLayoutModel = index;
-  }
-  return *_explodeLayout;
-}
-
-bool MainWindow::cannotExplode() const {
-  // Known once the layout was computed for the shown model: no part moves.
-  return _explodeLayout && _scene->model() && _explodeLayoutModel.lock() == _scene->model() &&
-         !_explodeLayout->canExplode();
-}
-
 void MainWindow::setExploded(bool on) {
-  if (on && (!_scene->model() || !explodeLayout().canExplode())) {
-    statusBar()->showMessage(_scene->model() ? tr("This model has no parts to move apart.")
-                                             : tr("Open an assembly to explode it."),
+  if (on && (!_tab->scene()->model() || !_tab->explodeLayout().canExplode())) {
+    statusBar()->showMessage(_tab->scene()->model() ? tr("This model has no parts to move apart.")
+                                                    : tr("Open an assembly to explode it."),
                              4000);
     on = false;
-    _explodePanel->setAvailable(!cannotExplode()); // the slider would only repeat this
+    _explodePanel->setAvailable(!_tab->cannotExplode()); // the slider would only repeat this
     updateActions();
   }
   QStringList stopped;
-  if (on && !_exploded) {
+  if (on && !_tab->isExploded()) {
     // One mode at a time: these work on, or draw on, the assembled model. Say which were on.
     const auto note = [&stopped](bool wasOn, const QString& what) {
       if (wasOn) {
         stopped.append(what);
       }
     };
-    note(_measureTool->isActive(), tr("measuring"));
-    note(_sectionTool->isPicking() || _markupScene->isPickingNote(), tr("the face pick"));
-    note(_markupScene->isSketching(), tr("sketching"));
-    note(_sectionTool->isActive(), tr("the section view"));
-    note(_thicknessScene->isShown() || _thicknessJob, tr("wall thickness"));
-    note(_comparisonScene->isShown() || _comparisonJob, tr("the comparison"));
-    note(_highlight != Highlight::None, tr("the check highlight"));
+    note(_tab->measureTool()->isActive(), tr("measuring"));
+    note(_tab->sectionTool()->isPicking() || _tab->markupScene()->isPickingNote(), tr("the face pick"));
+    note(_tab->markupScene()->isSketching(), tr("sketching"));
+    note(_tab->sectionTool()->isActive(), tr("the section view"));
+    note(_tab->thicknessScene()->isShown() || _thicknessJob, tr("wall thickness"));
+    note(_tab->comparisonScene()->isShown() || _comparisonJob, tr("the comparison"));
+    note(_tab->highlight() != Highlight::None, tr("the check highlight"));
     setMeasureMode(-1);
-    _sectionTool->cancelPick();
-    _markupScene->cancelNotePick();
+    _tab->sectionTool()->cancelPick();
+    _tab->markupScene()->cancelNotePick();
     setSketching(false);
-    if (_sectionTool->isActive()) {
+    if (_tab->sectionTool()->isActive()) {
       setSectionView(false);
     }
-    if (_thicknessScene->isShown() || _thicknessJob) {
+    if (_tab->thicknessScene()->isShown() || _thicknessJob) {
       stopThickness();
     }
-    if (_comparisonScene->isShown() || _comparisonJob) {
+    if (_tab->comparisonScene()->isShown() || _comparisonJob) {
       stopComparison();
     }
     clearHighlight(Highlight::GeometryIssue);
@@ -2109,8 +2058,8 @@ void MainWindow::setExploded(bool on) {
     _explodeDock->show();
     _explodeDock->raise();
   }
-  const bool changed = on != _exploded;
-  _exploded = on;
+  const bool changed = on != _tab->isExploded();
+  _tab->setExploded(on);
   {
     const QSignalBlocker blocker(_explodeAction);
     _explodeAction->setChecked(on);
@@ -2129,12 +2078,12 @@ void MainWindow::setExploded(bool on) {
 void MainWindow::setExplodeDistance(int percent) {
   _explodePanel->setDistance(std::clamp(percent, 0, 100));
   const bool apart = _explodePanel->distance() > 0;
-  if (!_exploded && cannotExplode()) {
+  if (!_tab->isExploded() && _tab->cannotExplode()) {
     return; // said once when it was refused
   }
-  if (_exploded && apart) {
+  if (_tab->isExploded() && apart) {
     applyExplode();
-  } else if (apart != _exploded) {
+  } else if (apart != _tab->isExploded()) {
     setExploded(apart); // moving the slider explodes; at 0 % the parts are back, so it collapses
   }
 }
@@ -2144,19 +2093,11 @@ int MainWindow::explodeDistance() const {
 }
 
 void MainWindow::applyExplode() {
-  std::vector<gp_Vec> offsets;
-  if (_exploded) {
-    offsets = explodeLayout().offsets(_explodePanel->distance() / 100.0);
-  }
-  _scene->setPartOffsets(offsets);
-  _pmiScene->setPartOffsets(offsets);
-  _markupScene->setPartOffsets(std::move(offsets));
-  _declutterTimer->start(); // the labels moved
-  _viewport->invalidateScene();
+  _tab->applyExplode(_explodePanel->distance() / 100.0);
 }
 
 void MainWindow::collapseExplode() {
-  if (_exploded) {
+  if (_tab->isExploded()) {
     setExploded(false);
     statusBar()->showMessage(tr("Exploded view collapsed."), 4000);
   }
@@ -2164,8 +2105,7 @@ void MainWindow::collapseExplode() {
 
 void MainWindow::resetExplode() {
   setExploded(false);
-  _explodeLayout.reset();
-  _explodeLayoutModel.reset();
+  _tab->resetExplodeLayout();
   _explodePanel->setAvailable(true);
 }
 
@@ -2174,34 +2114,34 @@ void MainWindow::resetExplode() {
 // ---------------------------------------------------------------------------------
 
 void MainWindow::onPmiSelected(const std::vector<core::PmiId>& ids) {
-  if (_measureTool->isActive()) {
+  if (_tab->measureTool()->isActive()) {
     setMeasureMode(-1); // PMI selection replaces measurement picks
   }
   _syncingSelection = true;
   _treeView->clearSelection();
   _syncingSelection = false;
-  _pmiScene->highlight(ids);
+  _tab->pmiScene()->highlight(ids);
   if (ids.empty()) {
     _properties->showSelection({});
   } else {
-    _properties->showPmi(_pmi, ids);
+    _properties->showPmi(_tab->pmi(), ids);
   }
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
   updateActions();
 }
 
 void MainWindow::activateSavedView(int viewId) {
-  if (!_pmi || viewId < 0 || viewId >= static_cast<int>(_pmi->views().size())) {
+  if (!_tab->pmi() || viewId < 0 || viewId >= static_cast<int>(_tab->pmi()->views().size())) {
     return;
   }
-  const core::PmiSavedView& view = _pmi->views()[static_cast<size_t>(viewId)];
+  const core::PmiSavedView& view = _tab->pmi()->views()[static_cast<size_t>(viewId)];
   collapseExplode(); // its camera and clipping were made for the assembled model
-  _pmiScene->applyView(view, _viewport->view());
-  _declutterTimer->start();
+  _tab->pmiScene()->applyView(view, _tab->viewport()->view());
+  _tab->scheduleDeclutter();
   _pmiPanel->setVisible(_pmiPanel->visibleIds(), false);
   _pmiPanel->setVisible(view.pmi, true);
   _showAllPmiAction->setEnabled(true);
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
   QString message = tr("Saved view \"%1\": %n annotation(s)", nullptr, static_cast<int>(view.pmi.size()))
                         .arg(QString::fromStdString(view.name));
   if (!view.clippingPlanes.empty()) {
@@ -2211,16 +2151,16 @@ void MainWindow::activateSavedView(int viewId) {
 }
 
 void MainWindow::showAllPmi() {
-  _pmiScene->clearViewClipping(_viewport->view());
-  if (_pmi) {
+  _tab->pmiScene()->clearViewClipping(_tab->viewport()->view());
+  if (_tab->pmi()) {
     std::vector<core::PmiId> all;
-    for (const core::PmiItem& item : _pmi->items()) {
+    for (const core::PmiItem& item : _tab->pmi()->items()) {
       all.push_back(item.id);
     }
-    _pmiScene->setVisible(all, true);
+    _tab->pmiScene()->setVisible(all, true);
     _pmiPanel->setVisible(all, true);
   }
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 }
 
 // ---------------------------------------------------------------------------------
@@ -2255,13 +2195,14 @@ void MainWindow::exportImage() {
     path += jpeg ? QStringLiteral(".jpg") : QStringLiteral(".png");
   }
 
-  ExportImageDialog dialog(_viewport->framebufferSize(), render::OcctViewport::MaxExportSize, !jpeg, this);
+  ExportImageDialog dialog(_tab->viewport()->framebufferSize(), render::OcctViewport::MaxExportSize, !jpeg,
+                           this);
   if (dialog.exec() != QDialog::Accepted) {
     return;
   }
   QApplication::setOverrideCursor(Qt::WaitCursor);
   const QSize size = dialog.imageSize();
-  const QImage image = _viewport->renderImage(size.width(), size.height(), dialog.background());
+  const QImage image = _tab->viewport()->renderImage(size.width(), size.height(), dialog.background());
   QApplication::restoreOverrideCursor();
 
   const bool saved = !image.isNull() && (jpeg ? image.save(path, "JPEG", 92) : image.save(path, "PNG"));
@@ -2299,11 +2240,11 @@ QString geometryFileFilter(core::GeometryFormat format) {
 } // namespace
 
 void MainWindow::exportGeometry() {
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   if (!index || _export) {
     return;
   }
-  ExportGeometryDialog dialog(!_scene->selectedParts().empty(), this);
+  ExportGeometryDialog dialog(!_tab->scene()->selectedParts().empty(), this);
   if (dialog.exec() != QDialog::Accepted) {
     return;
   }
@@ -2341,16 +2282,16 @@ void MainWindow::exportGeometry() {
 
 void MainWindow::exportGeometryTo(const QString& path, const core::GeometryExportOptions& options,
                                   bool selectedOnly) {
-  const std::shared_ptr<const core::AssemblyIndex> index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex> index = _tab->scene()->model();
   if (!index || _export) {
     return;
   }
   std::vector<core::NodeId> parts;
   if (selectedOnly) {
-    parts = _scene->selectedParts();
+    parts = _tab->scene()->selectedParts();
   } else {
     for (const core::NodeId id : index->partInstances()) {
-      if (_scene->isVisible(id)) {
+      if (_tab->scene()->isVisible(id)) {
         parts.push_back(id);
       }
     }
@@ -2430,7 +2371,7 @@ void MainWindow::onExportFinished() {
 // ---------------------------------------------------------------------------------
 
 void MainWindow::exportPartsList() {
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   if (!index) {
     return;
   }
@@ -2463,7 +2404,7 @@ void MainWindow::exportPartsList() {
 
 bool MainWindow::exportPartsListTo(const QString& path, const core::PartsListOptions& requested,
                                    bool visibleOnly) {
-  const std::shared_ptr<const core::AssemblyIndex> index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex> index = _tab->scene()->model();
   if (!index) {
     return false;
   }
@@ -2474,7 +2415,7 @@ bool MainWindow::exportPartsListTo(const QString& path, const core::PartsListOpt
 
   std::vector<core::NodeId> parts;
   for (const core::NodeId part : index->partInstances()) {
-    if (!visibleOnly || _scene->isVisible(part)) {
+    if (!visibleOnly || _tab->scene()->isVisible(part)) {
       parts.push_back(part);
     }
   }
@@ -2536,51 +2477,29 @@ bool MainWindow::exportPartsListTo(const QString& path, const core::PartsListOpt
 
 void MainWindow::rebuildSavedViewsMenu() {
   _savedViewsMenu->clear();
-  const bool hasModel = _scene->model() != nullptr;
+  const bool hasModel = _tab->scene()->model() != nullptr;
   QAction* save = _savedViewsMenu->addAction(tr("&Save Current View..."), this, &MainWindow::saveCurrentView);
   save->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_V));
   save->setEnabled(hasModel);
-  if (!_userViews.empty()) {
+  if (!_tab->userViews().empty()) {
     _savedViewsMenu->addSeparator();
   }
-  for (int i = 0; i < static_cast<int>(_userViews.size()); ++i) {
+  for (int i = 0; i < static_cast<int>(_tab->userViews().size()); ++i) {
     // "&1 Front flange": the first nine get a mnemonic number.
     const QString label =
-        i < 9 ? QStringLiteral("&%1 %2").arg(i + 1).arg(_userViews[static_cast<size_t>(i)].name)
-              : _userViews[static_cast<size_t>(i)].name;
+        i < 9 ? QStringLiteral("&%1 %2").arg(i + 1).arg(_tab->userViews()[static_cast<size_t>(i)].name)
+              : _tab->userViews()[static_cast<size_t>(i)].name;
     _savedViewsMenu->addAction(label, this, [this, i] { restoreUserView(i); });
   }
   _savedViewsMenu->addSeparator();
   QAction* manage =
       _savedViewsMenu->addAction(tr("&Manage Saved Views..."), this, &MainWindow::manageSavedViews);
-  manage->setEnabled(hasModel && !_userViews.empty());
+  manage->setEnabled(hasModel && !_tab->userViews().empty());
 }
 
 void MainWindow::loadModelData(const QString& modelPath) {
-  _modelPath = modelPath;
-  const ModelDataStore::Loaded loaded = _modelStore.load(modelPath);
-  _modelData = loaded.data;
-  _userViews = userViewsFromJson(_modelData.value(QStringLiteral("views")).toArray());
-  _materials.clear();
-  const QJsonObject materials = _modelData.value(QStringLiteral("materials")).toObject();
-  for (auto it = materials.begin(); it != materials.end(); ++it) {
-    const QJsonObject stored = it.value().toObject();
-    const double density = stored.value(QStringLiteral("density")).toDouble();
-    if (density > 0.0 && std::isfinite(density)) {
-      _materials[it.key().toStdString()] =
-          core::Material{stored.value(QStringLiteral("name")).toString().toStdString(), density};
-    }
-  }
-  _markup = markupFromJson(_modelData.value(QStringLiteral("markup")).toObject());
+  const ModelDataStore::Loaded loaded = _tab->loadStoredData(_modelStore, modelPath);
   refreshMarkup();
-  _partColors.clear();
-  const QJsonObject colors = _modelData.value(QStringLiteral("partColors")).toObject();
-  for (auto it = colors.begin(); it != colors.end(); ++it) {
-    const QColor color(it.value().toString());
-    if (color.isValid()) {
-      _partColors[it.key().toStdString()] = color;
-    }
-  }
   applyPartColors();
   if (!loaded.ok) {
     statusBar()->showMessage(tr("The saved views of this model could not be read (%1).").arg(loaded.error),
@@ -2590,18 +2509,15 @@ void MainWindow::loadModelData(const QString& modelPath) {
 }
 
 void MainWindow::saveModelData() {
-  if (_modelPath.isEmpty()) {
-    return;
-  }
   QString error;
-  if (!_modelStore.save(_modelPath, _modelData, &error)) {
+  if (!_tab->saveStoredData(_modelStore, &error)) {
     QMessageBox::warning(this, tr("Model Data"),
                          tr("The data kept for this model could not be written.\n\n%1").arg(error));
   }
 }
 
 void MainWindow::writeUserViews() {
-  _modelData.insert(QStringLiteral("views"), toJson(_userViews));
+  _tab->storeUserViews();
   saveModelData();
   rebuildSavedViewsMenu();
 }
@@ -2620,7 +2536,7 @@ Quantity_Color quantityColor(const QColor& color) {
 
 void MainWindow::choosePartColor() {
   const std::vector<core::NodeId> nodes = selectedNodes();
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   if (nodes.empty() || !index) {
     return;
   }
@@ -2637,7 +2553,7 @@ void MainWindow::choosePartColor() {
 }
 
 void MainWindow::setPartColor(const std::vector<core::NodeId>& nodes, const std::optional<QColor>& color) {
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   if (!index) {
     return;
   }
@@ -2646,18 +2562,19 @@ void MainWindow::setPartColor(const std::vector<core::NodeId>& nodes, const std:
     for (const core::NodeId part : index->partsBelow(node)) {
       parts.push_back(part);
       if (color) {
-        _partColors[index->pathId(part)] = *color;
+        _tab->partColors()[index->pathId(part)] = *color;
       } else {
-        _partColors.erase(index->pathId(part));
+        _tab->partColors().erase(index->pathId(part));
       }
     }
   }
   if (parts.empty()) {
     return;
   }
-  _scene->setPartColor(parts, color ? std::optional<Quantity_Color>(quantityColor(*color)) : std::nullopt);
+  _tab->scene()->setPartColor(parts,
+                              color ? std::optional<Quantity_Color>(quantityColor(*color)) : std::nullopt);
   writePartColors();
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
   const int count = static_cast<int>(parts.size());
   statusBar()->showMessage(color ? tr("Color %1 set on %n part(s).", nullptr, count).arg(color->name())
                                  : tr("File colors back on %n part(s).", nullptr, count),
@@ -2665,54 +2582,44 @@ void MainWindow::setPartColor(const std::vector<core::NodeId>& nodes, const std:
 }
 
 std::optional<QColor> MainWindow::partColorOf(core::NodeId part) const {
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   if (!index) {
     return std::nullopt;
   }
-  const auto it = _partColors.find(index->pathId(part));
-  return it != _partColors.end() ? std::optional<QColor>(it->second) : std::nullopt;
+  const auto it = _tab->partColors().find(index->pathId(part));
+  return it != _tab->partColors().end() ? std::optional<QColor>(it->second) : std::nullopt;
 }
 
 void MainWindow::writePartColors() {
-  QJsonObject colors;
-  for (const auto& [path, color] : _partColors) {
-    colors.insert(QString::fromStdString(path), color.name());
-  }
-  _modelData.insert(QStringLiteral("partColors"), colors);
+  _tab->storePartColors();
   saveModelData();
 }
 
 void MainWindow::applyPartColors() {
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   if (!index) {
     return;
   }
-  for (const auto& [path, color] : _partColors) {
+  for (const auto& [path, color] : _tab->partColors()) {
     const core::NodeId node = index->nodeForPathId(path); // gone from a changed file: kept, unused
     if (node != core::NoNode) {
-      _scene->setPartColor({node}, quantityColor(color));
+      _tab->scene()->setPartColor({node}, quantityColor(color));
     }
   }
 }
 
 void MainWindow::writeMaterials() {
-  QJsonObject materials;
-  for (const auto& [prototype, material] : _materials) {
-    materials.insert(QString::fromStdString(prototype),
-                     QJsonObject{{QStringLiteral("name"), QString::fromStdString(material.name)},
-                                 {QStringLiteral("density"), material.density}});
-  }
-  _modelData.insert(QStringLiteral("materials"), materials);
+  _tab->storeMaterials();
   saveModelData();
 }
 
 std::optional<PropertiesPanel::PartMaterial> MainWindow::materialOf(core::NodeId part) const {
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   if (!index) {
     return std::nullopt;
   }
-  const auto it = _materials.find(index->prototypeId(part));
-  if (it != _materials.end()) {
+  const auto it = _tab->materials().find(index->prototypeId(part));
+  if (it != _tab->materials().end()) {
     return PropertiesPanel::PartMaterial{it->second, false};
   }
   if (std::optional<core::Material> fromFile = index->fileMaterial(part)) {
@@ -2723,7 +2630,7 @@ std::optional<PropertiesPanel::PartMaterial> MainWindow::materialOf(core::NodeId
 
 void MainWindow::setMaterialOfSelection() {
   const std::vector<core::NodeId> nodes = selectedNodes();
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   if (!index || nodes.empty()) {
     return;
   }
@@ -2743,7 +2650,7 @@ void MainWindow::setMaterialOfSelection() {
 
 void MainWindow::setMaterial(const std::vector<core::NodeId>& nodes,
                              const std::optional<core::Material>& material) {
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   if (!index) {
     return;
   }
@@ -2759,9 +2666,9 @@ void MainWindow::setMaterial(const std::vector<core::NodeId>& nodes,
   }
   for (const std::string& definition : definitions) {
     if (material) {
-      _materials[definition] = *material;
+      _tab->materials()[definition] = *material;
     } else {
-      _materials.erase(definition);
+      _tab->materials().erase(definition);
     }
   }
   for (const core::NodeId part : index->partInstances()) {
@@ -2779,16 +2686,17 @@ void MainWindow::setMaterial(const std::vector<core::NodeId>& nodes,
 }
 
 void MainWindow::saveCurrentView() {
-  if (!_scene->model()) {
+  if (!_tab->scene()->model()) {
     return;
   }
   // The first free "View N".
   QString suggested;
   for (int n = 1;; ++n) {
     suggested = tr("View %1").arg(n);
-    const bool taken = std::any_of(_userViews.begin(), _userViews.end(), [&](const UserView& view) {
-      return view.name.compare(suggested, Qt::CaseInsensitive) == 0;
-    });
+    const bool taken =
+        std::any_of(_tab->userViews().begin(), _tab->userViews().end(), [&](const UserView& view) {
+          return view.name.compare(suggested, Qt::CaseInsensitive) == 0;
+        });
     if (!taken) {
       break;
     }
@@ -2804,9 +2712,9 @@ void MainWindow::saveCurrentView() {
     statusBar()->showMessage(tr("A saved view needs a name."), 5000);
     return;
   }
-  const bool exists = std::any_of(_userViews.begin(), _userViews.end(), [&](const UserView& view) {
-    return view.name.compare(name, Qt::CaseInsensitive) == 0;
-  });
+  const bool exists =
+      std::any_of(_tab->userViews().begin(), _tab->userViews().end(),
+                  [&](const UserView& view) { return view.name.compare(name, Qt::CaseInsensitive) == 0; });
   if (exists &&
       QMessageBox::question(this, tr("Save Current View"),
                             tr("A view named \"%1\" exists. Replace it?").arg(name)) != QMessageBox::Yes) {
@@ -2816,30 +2724,31 @@ void MainWindow::saveCurrentView() {
 }
 
 bool MainWindow::saveCurrentViewAs(const QString& name) {
-  const std::shared_ptr<const core::AssemblyIndex>& index = _scene->model();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
   const QString trimmed = name.trimmed();
   if (!index || trimmed.isEmpty()) {
     return false;
   }
   UserView view;
   view.name = trimmed;
-  view.camera = _viewport->cameraState();
+  view.camera = _tab->viewport()->cameraState();
   const std::vector<std::string> ids = index->pathIds();
   for (const core::NodeId part : index->partInstances()) {
-    if (!_scene->isVisible(part)) {
+    if (!_tab->scene()->isVisible(part)) {
       view.hiddenParts.append(QString::fromStdString(ids[static_cast<size_t>(part)]));
     }
   }
   for (int i = 0; i < render::SectionTool::MaxPlanes; ++i) {
-    view.sections[static_cast<size_t>(i)] = _sectionTool->plane(i);
+    view.sections[static_cast<size_t>(i)] = _tab->sectionTool()->plane(i);
   }
-  const auto existing = std::find_if(_userViews.begin(), _userViews.end(), [&](const UserView& other) {
-    return other.name.compare(trimmed, Qt::CaseInsensitive) == 0;
-  });
-  if (existing != _userViews.end()) {
+  const auto existing =
+      std::find_if(_tab->userViews().begin(), _tab->userViews().end(), [&](const UserView& other) {
+        return other.name.compare(trimmed, Qt::CaseInsensitive) == 0;
+      });
+  if (existing != _tab->userViews().end()) {
     *existing = std::move(view);
   } else {
-    _userViews.push_back(std::move(view));
+    _tab->userViews().push_back(std::move(view));
   }
   writeUserViews();
   statusBar()->showMessage(tr("Saved view \"%1\".").arg(trimmed), 5000);
@@ -2847,11 +2756,11 @@ bool MainWindow::saveCurrentViewAs(const QString& name) {
 }
 
 void MainWindow::restoreUserView(int index) {
-  const std::shared_ptr<const core::AssemblyIndex>& model = _scene->model();
-  if (!model || index < 0 || index >= static_cast<int>(_userViews.size())) {
+  const std::shared_ptr<const core::AssemblyIndex>& model = _tab->scene()->model();
+  if (!model || index < 0 || index >= static_cast<int>(_tab->userViews().size())) {
     return;
   }
-  const UserView& view = _userViews[static_cast<size_t>(index)];
+  const UserView& view = _tab->userViews()[static_cast<size_t>(index)];
 
   // Parts: show all, then hide the stored ones that still exist.
   std::unordered_map<std::string, core::NodeId> byId;
@@ -2869,8 +2778,8 @@ void MainWindow::restoreUserView(int index) {
       hidden.push_back(it->second);
     }
   }
-  _scene->showAll();
-  _scene->setVisible(hidden, false);
+  _tab->scene()->showAll();
+  _tab->scene()->setVisible(hidden, false);
   afterVisibilityChange();
 
   // Section planes, and the section view on or off to match. A view with a plane collapses the
@@ -2881,21 +2790,21 @@ void MainWindow::restoreUserView(int index) {
     collapseExplode();
   }
   for (int i = 0; i < render::SectionTool::MaxPlanes; ++i) {
-    _sectionTool->setPlane(i, view.sections[static_cast<size_t>(i)]);
+    _tab->sectionTool()->setPlane(i, view.sections[static_cast<size_t>(i)]);
   }
   _sectionPanel->refresh();
   if (_sectionAction != nullptr) {
     const QSignalBlocker blocker(_sectionAction);
-    _sectionAction->setChecked(_sectionTool->isActive());
+    _sectionAction->setChecked(_tab->sectionTool()->isActive());
   }
 
   // Camera last: AutoZFit sees the restored parts.
-  _viewport->setCameraState(view.camera);
+  _tab->viewport()->setCameraState(view.camera);
   {
     const QSignalBlocker blocker(_perspectiveAction);
     _perspectiveAction->setChecked(view.camera.perspective);
   }
-  _viewport->invalidateScene();
+  _tab->viewport()->invalidateScene();
 
   QString message = tr("Restored view \"%1\".").arg(view.name);
   if (missing > 0) {
@@ -2905,9 +2814,9 @@ void MainWindow::restoreUserView(int index) {
 }
 
 void MainWindow::manageSavedViews() {
-  SavedViewsDialog dialog(_userViews, this);
+  SavedViewsDialog dialog(_tab->userViews(), this);
   if (dialog.exec() == QDialog::Accepted) {
-    _userViews = dialog.views();
+    _tab->userViews() = dialog.views();
     writeUserViews();
   }
 }
@@ -2923,9 +2832,9 @@ void MainWindow::showPreferences() {
 }
 
 void MainWindow::applyViewPreferences(const ViewPreferences& preferences) {
-  _viewport->setBackground(preferences.background);
-  _viewport->setLighting(preferences.lighting);
-  _viewport->setMsaaSamples(preferences.antialiasing ? 4 : 0);
+  _tab->viewport()->setBackground(preferences.background);
+  _tab->viewport()->setLighting(preferences.lighting);
+  _tab->viewport()->setMsaaSamples(preferences.antialiasing ? 4 : 0);
   if (_antialiasingAction != nullptr && _antialiasingAction->isChecked() != preferences.antialiasing) {
     const QSignalBlocker blocker(_antialiasingAction);
     _antialiasingAction->setChecked(preferences.antialiasing);
@@ -2940,8 +2849,9 @@ void MainWindow::showGraphicsInfo() {
   auto* text = new QPlainTextEdit(&dialog);
   text->setReadOnly(true);
   text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-  const QString info = _viewport->isGlReady() ? _viewport->glInfo()
-                                              : tr("OpenGL was not initialized; the 3D view is unavailable.");
+  const QString info = _tab->viewport()->isGlReady()
+                           ? _tab->viewport()->glInfo()
+                           : tr("OpenGL was not initialized; the 3D view is unavailable.");
   text->setPlainText(info);
 
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
@@ -2957,8 +2867,8 @@ void MainWindow::showGraphicsInfo() {
 
 void MainWindow::showAbout() {
   AboutDialog dialog(this);
-  if (_viewport != nullptr) {
-    dialog.setGraphicsInfo(_viewport->glInfo());
+  if (_tab->viewport() != nullptr) {
+    dialog.setGraphicsInfo(_tab->viewport()->glInfo());
   }
   dialog.exec();
 }
@@ -2981,8 +2891,8 @@ void MainWindow::createMarkupMenu() {
   _showMarkupAction->setCheckable(true);
   _showMarkupAction->setChecked(true);
   connect(_showMarkupAction, &QAction::toggled, this, [this](bool shown) {
-    _markupScene->setShown(shown);
-    _viewport->invalidateScene();
+    _tab->markupScene()->setShown(shown);
+    _tab->viewport()->invalidateScene();
   });
   menu->addAction(_markupDock->toggleViewAction());
   menu->addSeparator();
@@ -2994,26 +2904,22 @@ void MainWindow::createMarkupMenu() {
 }
 
 void MainWindow::writeMarkup() {
-  if (_markup.empty()) {
-    _modelData.remove(QStringLiteral("markup"));
-  } else {
-    _modelData.insert(QStringLiteral("markup"), toJson(_markup));
-  }
+  _tab->storeMarkup();
   saveModelData();
   refreshMarkup();
 }
 
 void MainWindow::refreshMarkup() {
-  _markupScene->setMarkup(_markup);
-  _markupPanel->setMarkup(_markup, [this](int id) { return _markupScene->isMissing(id); });
-  _viewport->invalidateScene();
+  _tab->markupScene()->setMarkup(_tab->markup());
+  _markupPanel->setMarkup(_tab->markup(), [this](int id) { return _tab->markupScene()->isMissing(id); });
+  _tab->viewport()->invalidateScene();
   updateActions();
 }
 
 void MainWindow::startAddNote() {
-  if (_scene->model()) {
+  if (_tab->scene()->model()) {
     collapseExplode(); // a note is placed on the assembled part
-    _markupScene->startNotePick();
+    _tab->markupScene()->startNotePick();
   }
 }
 
@@ -3033,10 +2939,10 @@ void MainWindow::onNotePicked(const core::MarkupNote& note) {
 }
 
 int MainWindow::addMarkupNote(const core::MarkupNote& note) {
-  if (!_scene->model() || QString::fromStdString(note.text).trimmed().isEmpty()) {
+  if (!_tab->scene()->model() || QString::fromStdString(note.text).trimmed().isEmpty()) {
     return 0;
   }
-  const int id = _markup.addNote(note);
+  const int id = _tab->markup().addNote(note);
   writeMarkup();
   _markupDock->show();
   _markupDock->raise();
@@ -3045,10 +2951,10 @@ int MainWindow::addMarkupNote(const core::MarkupNote& note) {
 }
 
 int MainWindow::addMarkupStroke(const core::MarkupStroke& stroke) {
-  if (!_scene->model() || stroke.points.size() < 2) {
+  if (!_tab->scene()->model() || stroke.points.size() < 2) {
     return 0;
   }
-  const int id = _markup.addStroke(stroke);
+  const int id = _tab->markup().addStroke(stroke);
   writeMarkup();
   _markupDock->show();
   return id;
@@ -3056,7 +2962,7 @@ int MainWindow::addMarkupStroke(const core::MarkupStroke& stroke) {
 
 bool MainWindow::setMarkupNoteText(int id, const QString& text) {
   const QString trimmed = text.trimmed();
-  if (trimmed.isEmpty() || !_markup.setNoteText(id, trimmed.toStdString())) {
+  if (trimmed.isEmpty() || !_tab->markup().setNoteText(id, trimmed.toStdString())) {
     return false;
   }
   writeMarkup();
@@ -3064,7 +2970,7 @@ bool MainWindow::setMarkupNoteText(int id, const QString& text) {
 }
 
 void MainWindow::editMarkupNote(int id) {
-  const core::MarkupNote* note = _markup.note(id);
+  const core::MarkupNote* note = _tab->markup().note(id);
   if (note == nullptr) {
     return;
   }
@@ -3079,7 +2985,7 @@ void MainWindow::editMarkupNote(int id) {
 void MainWindow::deleteMarkup(const std::vector<int>& ids) {
   bool removed = false;
   for (const int id : ids) {
-    removed = _markup.remove(id) || removed;
+    removed = _tab->markup().remove(id) || removed;
   }
   if (removed) {
     writeMarkup();
@@ -3087,20 +2993,20 @@ void MainWindow::deleteMarkup(const std::vector<int>& ids) {
 }
 
 void MainWindow::deleteAllMarkup() {
-  if (!_markup.empty()) {
-    _markup.clear();
+  if (!_tab->markup().empty()) {
+    _tab->markup().clear();
     writeMarkup();
   }
 }
 
 void MainWindow::confirmDeleteAllMarkup() {
-  if (_markup.empty()) {
+  if (_tab->markup().empty()) {
     return;
   }
   const QMessageBox::StandardButton answer =
       QMessageBox::question(this, tr("Delete All Markup"),
                             tr("Delete all %n note(s) and sketch(es) of this model? This cannot be undone.",
-                               nullptr, _markup.size()),
+                               nullptr, _tab->markup().size()),
                             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
   if (answer == QMessageBox::Yes) {
     deleteAllMarkup();
@@ -3108,19 +3014,19 @@ void MainWindow::confirmDeleteAllMarkup() {
 }
 
 void MainWindow::setSketching(bool on) {
-  on = on && _scene->model() != nullptr;
-  const bool was = _markupScene->isSketching();
+  on = on && _tab->scene()->model() != nullptr;
+  const bool was = _tab->markupScene()->isSketching();
   if (on && !was) {
     collapseExplode(); // strokes are drawn on the assembled model
-    if (_measureTool->isActive()) {
+    if (_tab->measureTool()->isActive()) {
       setMeasureMode(-1); // both want the left button
     }
-    _sectionTool->cancelPick();
-    _markupScene->cancelNotePick();
+    _tab->sectionTool()->cancelPick();
+    _tab->markupScene()->cancelNotePick();
     _markupDock->show();
     statusBar()->showMessage(tr("Drag with the left button to sketch (Esc ends sketching)."));
   }
-  _markupScene->setSketching(on);
+  _tab->markupScene()->setSketching(on);
   if (_sketchAction != nullptr) {
     const QSignalBlocker blocker(_sketchAction);
     _sketchAction->setChecked(on);
@@ -3132,13 +3038,13 @@ void MainWindow::setSketching(bool on) {
 }
 
 void MainWindow::zoomToMarkup(int id) {
-  Bnd_Box box = _markupScene->worldBox(id);
+  Bnd_Box box = _tab->markupScene()->worldBox(id);
   if (box.IsVoid()) {
     return;
   }
   box.Enlarge(1.0); // a short stroke still leaves some room
-  _viewport->view()->FitAll(box, 0.2, false);
-  _viewport->invalidateScene();
+  _tab->viewport()->view()->FitAll(box, 0.2, false);
+  _tab->viewport()->invalidateScene();
 }
 
 namespace {
@@ -3162,7 +3068,7 @@ std::optional<MarkupFile> readMarkupFile(const QString& path, QString* error) {
 } // namespace
 
 bool MainWindow::exportMarkupTo(const QString& path) {
-  const QJsonObject document = markupFileDocument(_markup, QFileInfo(_modelPath).fileName());
+  const QJsonObject document = markupFileDocument(_tab->markup(), QFileInfo(_tab->path()).fileName());
   QSaveFile file(path);
   if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(document).toJson()) < 0 ||
       !file.commit()) {
@@ -3176,10 +3082,10 @@ bool MainWindow::exportMarkupTo(const QString& path) {
 }
 
 void MainWindow::exportMarkup() {
-  if (_markup.empty()) {
+  if (_tab->markup().empty()) {
     return;
   }
-  const QFileInfo model(_modelPath);
+  const QFileInfo model(_tab->path());
   const QString suggested = model.dir().filePath(model.completeBaseName() + QStringLiteral(".scmarkup"));
   const QString path =
       QFileDialog::getSaveFileName(this, tr("Export Markup"), suggested, tr("Markup (*.scmarkup)"));
@@ -3191,16 +3097,16 @@ void MainWindow::exportMarkup() {
 int MainWindow::appendMarkup(const core::Markup& markup) {
   const auto missingCount = [this] {
     int count = 0;
-    for (const core::MarkupNote& note : _markup.notes()) {
-      count += _markupScene->isMissing(note.id) ? 1 : 0;
+    for (const core::MarkupNote& note : _tab->markup().notes()) {
+      count += _tab->markupScene()->isMissing(note.id) ? 1 : 0;
     }
-    for (const core::MarkupStroke& stroke : _markup.strokes()) {
-      count += _markupScene->isMissing(stroke.id) ? 1 : 0;
+    for (const core::MarkupStroke& stroke : _tab->markup().strokes()) {
+      count += _tab->markupScene()->isMissing(stroke.id) ? 1 : 0;
     }
     return count;
   };
   const int missingBefore = missingCount();
-  _markup.append(markup);
+  _tab->markup().append(markup);
   writeMarkup();
   if (!markup.empty()) {
     _markupDock->show();
@@ -3217,7 +3123,7 @@ int MainWindow::appendMarkup(const core::Markup& markup) {
 
 int MainWindow::importMarkupFrom(const QString& path, QString* error) {
   QString reason;
-  if (!_scene->model()) {
+  if (!_tab->scene()->model()) {
     reason = tr("Open a model first.");
   } else if (const std::optional<MarkupFile> file = readMarkupFile(path, &reason)) {
     return appendMarkup(file->markup);
@@ -3229,10 +3135,10 @@ int MainWindow::importMarkupFrom(const QString& path, QString* error) {
 }
 
 void MainWindow::importMarkup() {
-  if (!_scene->model()) {
+  if (!_tab->scene()->model()) {
     return;
   }
-  const QString path = QFileDialog::getOpenFileName(this, tr("Import Markup"), QFileInfo(_modelPath).path(),
+  const QString path = QFileDialog::getOpenFileName(this, tr("Import Markup"), QFileInfo(_tab->path()).path(),
                                                     tr("Markup (*.scmarkup);;All files (*)"));
   if (path.isEmpty()) {
     return;
@@ -3244,7 +3150,7 @@ void MainWindow::importMarkup() {
                          tr("%1 could not be imported.\n\n%2").arg(QFileInfo(path).fileName(), error));
     return;
   }
-  const QString modelName = QFileInfo(_modelPath).fileName();
+  const QString modelName = QFileInfo(_tab->path()).fileName();
   if (!file->modelName.isEmpty() && file->modelName.compare(modelName, Qt::CaseInsensitive) != 0) {
     const QMessageBox::StandardButton answer = QMessageBox::question(
         this, tr("Import Markup"),

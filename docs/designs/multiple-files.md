@@ -72,7 +72,7 @@ everything that today hangs off `MainWindow` for "the" model:
 | `_pmi`, the `AssemblyIndex`, import `stats`, `messages`, elapsed time | the loaded model |
 | `_modelPath`, `_modelData`, `_userViews`, `_materials`, `_partColors`, `_markup` | the per-model store data |
 | `_transparentParts`, `_highlight`, `_explodeLayout`, `_explodeLayoutModel`, `_exploded`, explode distance | view state |
-| `_geometryCheckJob`, `_checkedIndex`, `_clashJob`, `_clashIndex`, `_clashParts`, `_clashOptions`, `_thicknessJob`, `_thicknessMarker`, `_comparisonJob`, `_comparisonPath` + each job's last result | jobs and results |
+| `_geometryCheckJob`, `_checkedIndex`, `_clashJob`, `_clashIndex`, `_clashParts`, `_clashOptions`, `_thicknessJob`, `_thicknessMarker`, `_comparisonJob`, `_comparisonPath` + each job's last result | jobs and results (Phase 4) |
 | (new) measurements list, their ids and shown flags, current row | Measurements panel state |
 | (new) `AssemblyTreeModel` + `AssemblyFilterProxy`, filter text, expanded rows | tree state |
 | (new) PMI panel visibility/filter, measure mode, sketching on/off | tool state |
@@ -141,15 +141,30 @@ viewport. Results under Xvfb + Mesa llvmpipe (Qt 6.4.2, OCCT 7.6.3, the `dev` pr
 run the render tests there), and a real GPU driver, where each context costs more than with
 llvmpipe; check on the Windows machine with Phase 3.
 
-### Phase 1: extract `ModelTab`, still one model (no behavior change)
+### Phase 1: extract `ModelTab`, still one model (done 2026-11-30)
 
-- Create `src/app/ModelTab.{h,cpp}`; move the members in the table above and the methods that
-  only touch them (`applyExplode`, `explodeLayout`, `applyPartColors`, `loadModelData`,
-  `saveModelData`, `writeMarkup`, `writeUserViews`, `writeMaterials`, highlight, ...).
-  `MainWindow.cpp` (3,262 lines) shrinks accordingly.
-- `MainWindow` creates exactly one `ModelTab` as the central widget; `openFile` loads into it,
-  `closeModel` clears it. All existing tests pass unchanged.
-- `MainWindow` creates the shared driver (the constructor parameter landed in Phase 0).
+`src/app/ModelTab.{h,cpp}` now owns, for the one open model:
+
+- the viewport (on the shared driver `MainWindow` creates) and the render objects: scene,
+  PMI, thickness and comparison scenes, section and measure tools, markup scene, and the PMI
+  declutter timer with its event filter on the viewport;
+- the PMI model;
+- the per-model store data (path, saved views, materials, part colors, markup), with
+  `loadStoredData` / `saveStoredData` and a `store*` call per feature;
+- view state: transparent parts, the check highlight, the exploded state and layout
+  (`explodeLayout`, `cannotExplode`, `applyExplode`).
+
+`MainWindow` keeps everything that touches the window (status bar, message boxes, panels,
+actions) and reaches the model through `_tab`. `MainWindow::connectTab(ModelTab*)` makes every
+connection from a tab's objects to the window, which Phase 3 calls once per new tab. The
+connection order the markup scene relies on is kept: `ModelTab` forwards the viewport's
+`selectionChanged` as `viewportSelectionChanged` before `createMarkupScene` is called.
+View > Fit All, Perspective Projection and Show Frame Rate act on the current tab's viewport
+when triggered, rather than being bound to one viewport.
+
+Still in `MainWindow`, moved later: the background jobs and their results (Phase 4) and the
+panels' contents (Phase 2). No behavior change; the 29 `app.main_window` tests and the rest of
+ctest pass unchanged, and the app opens and shows the NIST CTC 01 model with its PMI as before.
 
 ### Phase 2: panels that can be rebound
 

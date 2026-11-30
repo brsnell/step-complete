@@ -1,0 +1,160 @@
+#pragma once
+
+#include "app/UserViews.h"
+#include "core/AssemblyIndex.h"
+#include "core/ExplodeLayout.h"
+#include "core/Markup.h"
+#include "core/Measurement.h"
+#include "core/OccHandle.h"
+#include "core/PmiModel.h"
+
+#include <Graphic3d_GraphicDriver.hxx>
+#include <TopoDS_Shape.hxx>
+
+#include <QColor>
+#include <QJsonObject>
+#include <QString>
+#include <QWidget>
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+class QTimer;
+
+namespace sc::render {
+class ComparisonScene;
+class MarkupScene;
+class MeasureTool;
+class OcctViewport;
+class PmiScene;
+class SceneManager;
+class SectionTool;
+class ThicknessScene;
+} // namespace sc::render
+
+namespace sc::app {
+
+// Which panel draws the red check highlight: the Geometry Check and Clashes panels share it,
+// and each clears only its own.
+enum class Highlight { None, GeometryIssue, Clash };
+
+// One open model and everything that belongs to it (docs/designs/multiple-files.md): its 3D
+// view, the render-layer tools working in that view, the data the store keeps for the model,
+// and the view state that goes with it. MainWindow keeps the window: menus, docks and panels.
+//
+// Signals from the tools go to MainWindow; the tab only wires up what stays inside it.
+class ModelTab : public QWidget {
+  Q_OBJECT
+
+public:
+  // 'driver' is the OpenGL driver shared by every tab's viewport (null: one of its own).
+  explicit ModelTab(const OccHandle<Graphic3d_GraphicDriver>& driver, QWidget* parent = nullptr);
+  ~ModelTab() override;
+
+  ModelTab(const ModelTab&) = delete;
+  ModelTab& operator=(const ModelTab&) = delete;
+
+  // --- The view and its tools -------------------------------------------------------
+  render::OcctViewport* viewport() const { return _viewport; }
+  render::SceneManager* scene() const { return _scene.get(); }
+  render::PmiScene* pmiScene() const { return _pmiScene.get(); }
+  render::ThicknessScene* thicknessScene() const { return _thicknessScene.get(); }
+  render::ComparisonScene* comparisonScene() const { return _comparisonScene.get(); }
+  render::SectionTool* sectionTool() const { return _sectionTool; }
+  render::MeasureTool* measureTool() const { return _measureTool; }
+  // Created by createMarkupScene, after the window connected to viewportSelectionChanged.
+  render::MarkupScene* markupScene() const { return _markupScene; }
+  void createMarkupScene();
+
+  // The shown model, or null.
+  const std::shared_ptr<const core::AssemblyIndex>& model() const;
+
+  // --- PMI ----------------------------------------------------------------------------
+  const std::shared_ptr<const core::PmiModel>& pmi() const { return _pmi; }
+  void setPmi(std::shared_ptr<const core::PmiModel> pmi) { _pmi = std::move(pmi); }
+  // Re-separates the PMI labels once the camera settles (they are screen-space boxes).
+  void scheduleDeclutter();
+  void declutterPmi();
+
+  // --- Data kept in the per-model store (UserViews.h, ModelDataStore) --------------------
+  // The model's file; empty while none is open.
+  const QString& path() const { return _path; }
+  // Reads what the store keeps for 'modelPath': saved views, materials, part colors, markup.
+  ModelDataStore::Loaded loadStoredData(ModelDataStore& store, const QString& modelPath);
+  // Writes the stored data back, after one of the store* calls below. True without a path.
+  bool saveStoredData(ModelDataStore& store, QString* error) const;
+  // Put the current value into the stored document (saveStoredData writes it).
+  void storeUserViews();
+  void storeMaterials();
+  void storePartColors();
+  void storeMarkup();
+  // Forgets the model's data (its model was closed).
+  void clearStoredData();
+
+  std::vector<UserView>& userViews() { return _userViews; }
+  const std::vector<UserView>& userViews() const { return _userViews; }
+  std::map<std::string, core::Material>& materials() { return _materials; } // by prototypeId
+  const std::map<std::string, core::Material>& materials() const { return _materials; }
+  std::map<std::string, QColor>& partColors() { return _partColors; } // by pathId of part instances
+  const std::map<std::string, QColor>& partColors() const { return _partColors; }
+  core::Markup& markup() { return _markup; }
+  const core::Markup& markup() const { return _markup; }
+
+  // --- View state -----------------------------------------------------------------------
+  std::vector<core::NodeId>& transparentParts() { return _transparentParts; }
+
+  // The red check highlight: shows a world-space shape for 'owner' (a null shape clears it),
+  // or clears it if 'owner' drew it.
+  void setHighlight(Highlight owner, const TopoDS_Shape& worldShape);
+  void clearHighlight(Highlight owner);
+  Highlight highlight() const { return _highlight; }
+
+  // Exploded view (docs/designs/exploded-view.md). The layout is the shown model's, computed
+  // when first needed.
+  const core::ExplodeLayout& explodeLayout();
+  bool cannotExplode() const; // the shown model's layout is known and moves no part
+  void resetExplodeLayout();
+  bool isExploded() const { return _exploded; }
+  void setExploded(bool exploded) { _exploded = exploded; }
+  // Moves the parts, their PMI and markup apart by 'factor' (0: assembled) when exploded.
+  void applyExplode(double factor);
+
+Q_SIGNALS:
+  // The viewport's selectionChanged, after the section and measure tools and before the markup
+  // scene saw it: the window ignores a note pick's face selection first.
+  void viewportSelectionChanged();
+
+protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+  render::OcctViewport* _viewport = nullptr;
+  std::unique_ptr<render::SceneManager> _scene;
+  std::unique_ptr<render::PmiScene> _pmiScene;
+  std::unique_ptr<render::ThicknessScene> _thicknessScene;
+  std::unique_ptr<render::ComparisonScene> _comparisonScene;
+  render::SectionTool* _sectionTool = nullptr;
+  render::MeasureTool* _measureTool = nullptr;
+  render::MarkupScene* _markupScene = nullptr;
+  QTimer* _declutterTimer = nullptr;
+
+  std::shared_ptr<const core::PmiModel> _pmi;
+
+  QString _path;
+  QJsonObject _storedData; // everything the store keeps for the model
+  std::vector<UserView> _userViews;
+  std::map<std::string, core::Material> _materials;
+  std::map<std::string, QColor> _partColors;
+  core::Markup _markup;
+
+  std::vector<core::NodeId> _transparentParts;
+  Highlight _highlight = Highlight::None;
+  std::optional<core::ExplodeLayout> _explodeLayout;            // computed when first exploded
+  std::weak_ptr<const core::AssemblyIndex> _explodeLayoutModel; // the model it was computed for
+  bool _exploded = false;
+};
+
+} // namespace sc::app
