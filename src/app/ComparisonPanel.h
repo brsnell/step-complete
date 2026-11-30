@@ -38,6 +38,7 @@ public:
   // The chosen row's index into the result's changes, or -1.
   int currentChange() const;
   void setCurrentRow(int row);
+  int currentRow() const;   // -1 when no row is chosen
   double tolerance() const; // mm
   void setShowUnchanged(bool show);
   bool showUnchanged() const;

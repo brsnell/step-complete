@@ -189,6 +189,9 @@ private:
   // A tab for a new model: connected, with the window's preferences, units and style.
   ModelTab* createTab();
   void onTabGlInitialized(ModelTab* tab, bool ok, const QString& message);
+  QString aboutTab(const ModelTab* tab, const QString& message) const;
+  // Shows the tab's checks in the Geometry Check, Clashes, Wall Thickness and Comparison panels.
+  void showChecksOf(ModelTab* tab);
   // Makes 'tab' (null: the empty page) current: the panels save the previous tab's state into
   // it and show the new one's.
   void activateTab(ModelTab* tab);
@@ -253,21 +256,21 @@ private:
 
   // The visible parts below the selection, or every visible part when the selection is empty.
   std::vector<core::NodeId> visiblePartsOf(const std::vector<core::NodeId>& selection) const;
-  void onGeometryCheckFinished();
+  void onGeometryCheckFinished(ModelTab* tab);
   void showGeometryIssue(int index, bool zoom);
   void stopGeometryCheck(); // cancels a running check and clears the panel and highlight
   void checkClashes();      // asks for the options, then checkClashesWith
   void startClashJob(std::vector<core::NodeId> parts, const core::ClashOptions& options);
-  void onClashCheckFinished();
+  void onClashCheckFinished(ModelTab* tab);
   void showClash(int index, bool zoom);
   void stopClashCheck();
-  void onThicknessFinished();
+  void onThicknessFinished(ModelTab* tab);
   void onThicknessHover();
   void stopThickness(); // cancels, clears the view and the panel, unchecks the menu item
   void compareWithDialog();
   void startComparison(const QString& path, std::shared_ptr<const core::AssemblyIndex> other,
                        double tolerance);
-  void onComparisonFinished();
+  void onComparisonFinished(ModelTab* tab);
   void showChange(int changeIndex, bool zoom);
   void stopComparison(); // cancels, clears the view and the panel
   // The red highlight is shared by the Geometry Check and Clashes panels; each clears only its own.
@@ -352,15 +355,9 @@ private:
   QAction* _checkGeometryAction = nullptr;
   GeometryCheckPanel* _geometryCheck = nullptr;
   QDockWidget* _geometryCheckDock = nullptr;
-  QPointer<GeometryCheckJob> _geometryCheckJob;
-  std::shared_ptr<const core::AssemblyIndex> _checkedIndex; // the model the listed problems are in
   QAction* _checkClashesAction = nullptr;
   ClashPanel* _clashPanel = nullptr;
   QDockWidget* _clashDock = nullptr;
-  QPointer<ClashJob> _clashJob;
-  std::shared_ptr<const core::AssemblyIndex> _clashIndex; // the model the listed clashes are in
-  std::vector<core::NodeId> _clashParts;                  // what the last check covered, for Check Again
-  core::ClashOptions _clashOptions;
   QAction* _explodeAction = nullptr;
   ExplodePanel* _explodePanel = nullptr;
   QDockWidget* _explodeDock = nullptr;
@@ -371,13 +368,10 @@ private:
   QAction* _thicknessAction = nullptr;
   ThicknessPanel* _thicknessPanel = nullptr;
   QDockWidget* _thicknessDock = nullptr;
-  QPointer<ThicknessJob> _thicknessJob;
   bool _thicknessMarker = false; // the overlay marker shows the thickness readout
   QAction* _compareAction = nullptr;
   ComparisonPanel* _comparisonPanel = nullptr;
   QDockWidget* _comparisonDock = nullptr;
-  QPointer<ComparisonJob> _comparisonJob;
-  QString _comparisonPath; // the other revision's file
   MarkupPanel* _markupPanel = nullptr;
   QDockWidget* _markupDock = nullptr;
   QAction* _addNoteAction = nullptr;

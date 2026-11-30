@@ -5,7 +5,9 @@
 #include "app/PmiPanel.h"
 #include "app/UserViews.h"
 #include "core/AssemblyIndex.h"
+#include "core/Clash.h"
 #include "core/ExplodeLayout.h"
+#include "core/GeometryCheck.h"
 #include "core/Markup.h"
 #include "core/Measurement.h"
 #include "core/OccHandle.h"
@@ -17,6 +19,7 @@
 
 #include <QColor>
 #include <QJsonObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QWidget>
@@ -45,6 +48,10 @@ namespace sc::app {
 
 class AssemblyFilterProxy;
 class AssemblyTreeModel;
+class ClashJob;
+class ComparisonJob;
+class GeometryCheckJob;
+class ThicknessJob;
 
 // Which panel draws the red check highlight: the Geometry Check and Clashes panels share it,
 // and each clears only its own.
@@ -108,6 +115,44 @@ public:
     bool showUnchanged = false;                          // the Comparison panel's option
   };
   PanelState& panelState() { return _panelState; }
+
+  // The background checks of this model and what they found. A check keeps running while
+  // another tab is shown; its progress and result reach the panels when this tab is current.
+  // The jobs are children of the tab: closing it cancels them. The wall thickness and the
+  // comparison keep their results in the tab's ThicknessScene and ComparisonScene.
+  struct Progress {
+    int percent = 0;
+    QString stage;
+  };
+  struct Checks {
+    QPointer<GeometryCheckJob> geometryJob;
+    Progress geometryProgress;
+    std::shared_ptr<const core::AssemblyIndex> checkedIndex; // the model the listed problems are in
+    std::optional<core::GeometryCheckResult> geometryResult;
+    int geometryRow = -1;
+
+    QPointer<ClashJob> clashJob;
+    Progress clashProgress;
+    std::shared_ptr<const core::AssemblyIndex> clashIndex; // the model the listed clashes are in
+    std::optional<core::ClashResult> clashResult;
+    std::vector<core::NodeId> clashParts; // what the last check covered, for Check Again
+    core::ClashOptions clashOptions;
+    int clashRow = -1;
+
+    QPointer<ThicknessJob> thicknessJob;
+    Progress thicknessProgress;
+    std::optional<std::pair<double, double>> thicknessLimits; // thin, thick, as the panel had them
+
+    QPointer<ComparisonJob> comparisonJob;
+    Progress comparisonProgress;
+    QString comparisonPath;  // the other revision's file
+    QString comparisonError; // the other file did not open
+    int comparisonRow = -1;
+  };
+  Checks& checks() { return _checks; }
+  const Checks& checks() const { return _checks; }
+  // A check of this model runs (for the crash report's activity line and the tab's label).
+  bool isChecking() const;
 
   // --- PMI ----------------------------------------------------------------------------
   const std::shared_ptr<const core::PmiModel>& pmi() const { return _pmi; }
@@ -182,6 +227,7 @@ private:
   AssemblyFilterProxy* _treeProxy = nullptr;
   ImportSummary _importSummary;
   PanelState _panelState;
+  Checks _checks;
 
   std::shared_ptr<const core::PmiModel> _pmi;
 

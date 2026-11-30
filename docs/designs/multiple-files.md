@@ -226,13 +226,29 @@ ctest pass unchanged, and the app opens and shows the NIST CTC 01 model with its
   `tabsKeepEachFilesState` and `tabsOpenInTurnAndCloseToTheirNeighbor` (queue, duplicate,
   neighbor on close, middle click, Previous File wrapping, Close All with a running check).
 
-### Phase 4: background jobs per tab
+### Phase 4: background jobs per tab (done 2026-11-30)
 
-- Job-finished slots bound to the starting tab; results stored on the tab; panels updated only
-  if that tab is current. `updateActions()` reads the current tab's job state.
-- Status-bar messages from a background tab name the file ("Clash check of B.step finished: 3
-  clashes").
-- Closing a tab with running jobs cancels them (the job destructors already cancel and wait).
+- **Per tab.** `ModelTab::Checks` holds each check's job, progress, result and the row its
+  panel showed: Geometry Check (result, checked model), Clashes (result, checked model, parts
+  and options for Check Again), Wall Thickness (the panel's limits; the result is in the tab's
+  `ThicknessScene`) and Comparison (other file, error; the result is in the tab's
+  `ComparisonScene`). The jobs are children of their tab, so closing a tab cancels its checks
+  (`~ModelTab` deletes them first: each cancels and waits).
+- **Running in the background.** A check keeps running when its tab is left. Progress and the
+  finish handlers are bound to the tab the check started on (`onGeometryCheckFinished(ModelTab*)`
+  and so on, through a `QPointer`), store the result on that tab, and update the panels only if
+  it is current. The status bar names the file when the tab is not shown
+  ("main.step: 3 clashes ...", `aboutTab`). The crash report's activity line counts checks
+  running in any tab.
+- **Switching.** `leaveTab` no longer ends checks: it saves the rows chosen in the four panels
+  and the thickness limits. `enterTab` calls `showChecksOf`, which shows a running check's
+  progress, a finished one's result and row, a comparison's error, or the idle panel, with the
+  panels' signals blocked so that restoring a row does not zoom or redraw a highlight (the
+  tab's highlight is still in its scene). Wall Thickness stays checked for a tab whose
+  measurement runs or is shown.
+- Test: `checksRunPerTabAndKeepTheirResults` starts all three checks on one file, shows the
+  other file at once, and checks that they finish into the first file's tab only, are announced
+  with its name, and come back with their rows when its tab is shown again.
 
 ### Phase 5: polish and docs
 

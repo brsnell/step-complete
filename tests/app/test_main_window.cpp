@@ -26,6 +26,7 @@
 #include "render/MeasureTool.h"
 #include "render/OcctViewport.h"
 #include "render/SectionTool.h"
+#include "render/ThicknessScene.h"
 
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
@@ -887,6 +888,83 @@ private Q_SLOTS:
     QVERIFY(shaded->isChecked());
     QVERIFY(!explode->isChecked());
     QCOMPARE(_window->explodeDistance(), 50);
+  }
+
+  // Checks per file (docs/designs/multiple-files.md, Phase 4): a check keeps running while
+  // another file's tab is shown, its result stays with its file, and the panels show only the
+  // shown file's checks.
+  void checksRunPerTabAndKeepTheirResults() {
+    auto* clashes = _window->findChild<sc::app::ClashPanel*>();
+    auto* geometry = _window->findChild<sc::app::GeometryCheckPanel*>();
+    auto* thicknessPanel = _window->findChild<sc::app::ThicknessPanel*>();
+    auto* tabs = _window->findChild<QTabWidget*>(QStringLiteral("modelTabs"));
+    QAction* thickness = menuAction(*_window, QStringLiteral("&Measure"), QStringLiteral("Wall &Thickness"));
+    QVERIFY(clashes && geometry && thicknessPanel && tabs && thickness);
+
+    openFixture();
+    sc::app::ModelTab* fixture = _window->currentTab();
+    openModel(_igesPath);
+    sc::app::ModelTab* other = _window->currentTab();
+
+    // On the fixture: check its geometry and clashes and measure its wall thickness, then show
+    // the other file at once (switching is immediate), so all three finish in the background.
+    tabs->setCurrentWidget(fixture);
+    _window->checkGeometry();
+    sc::core::ClashOptions options;
+    options.touching = true;
+    _window->checkClashesWith(options);
+    thickness->trigger();
+    QVERIFY(_window->isCheckingGeometry() && _window->isCheckingClashes() && _window->isMeasuringThickness());
+    tabs->setCurrentWidget(other);
+
+    // The other file shows none of the fixture's checks, running or done.
+    QCOMPARE(_window->currentTab(), other);
+    QVERIFY(!_window->isCheckingGeometry() && !_window->isCheckingClashes() &&
+            !_window->isMeasuringThickness());
+    QVERIFY(!clashes->isRunning());
+    QVERIFY(!geometry->isRunning());
+    QVERIFY(!thickness->isChecked());
+    QVERIFY(fixture->isChecking());
+    QTRY_VERIFY_WITH_TIMEOUT(!fixture->isChecking(), 120000);
+    QCOMPARE(clashes->rowCount(), 0);
+    QCOMPARE(geometry->rowCount(), 0);
+    QVERIFY(!thickness->isChecked());
+    QVERIFY(!_window->isThicknessShown());
+    // Each finished check said so in the status bar, naming the file it is about.
+    QVERIFY2(_window->statusBar()->currentMessage().startsWith(QFileInfo(_path).fileName() + ": "),
+             qPrintable(_window->statusBar()->currentMessage()));
+    // The results went to the fixture: its parts are colored while hidden.
+    QVERIFY(fixture->checks().clashResult.has_value());
+    QVERIFY(fixture->checks().geometryResult.has_value());
+    QVERIFY(fixture->thicknessScene()->isShown());
+    QVERIFY(!other->thicknessScene()->isShown());
+
+    // Back to the fixture: every result is in its panel.
+    tabs->setCurrentWidget(fixture);
+    QVERIFY(clashes->rowCount() > 0);
+    QCOMPARE(clashes->rowCount(), int(fixture->checks().clashResult->clashes.size()));
+    const int problems = int(fixture->checks().geometryResult->issues.size());
+    QCOMPARE(geometry->rowCount(), problems);
+    QVERIFY(thickness->isChecked());
+    QVERIFY(_window->isThicknessShown());
+    const QString thicknessSummary = thicknessPanel->summary();
+    QVERIFY(thicknessSummary.startsWith(QStringLiteral("Wall thickness")));
+
+    // The rows chosen come back too, and another tab shows its own idle panels.
+    clashes->setCurrentIndex(clashes->rowCount() - 1);
+    tabs->setCurrentWidget(other);
+    QCOMPARE(clashes->rowCount(), 0);
+    QVERIFY(thicknessPanel->summary() != thicknessSummary); // its idle hint, not the fixture's result
+    tabs->setCurrentWidget(fixture);
+    QCOMPARE(clashes->currentIndex(), clashes->rowCount() - 1);
+    QCOMPARE(thicknessPanel->summary(), thicknessSummary);
+
+    // Closing the other file leaves the fixture's results alone.
+    tabs->setCurrentWidget(other);
+    _close->trigger();
+    QCOMPARE(_window->currentTab(), fixture);
+    QVERIFY(clashes->rowCount() > 0);
+    QVERIFY(_window->isThicknessShown());
   }
 
   // Opening, queuing and closing tabs (docs/designs/multiple-files.md).

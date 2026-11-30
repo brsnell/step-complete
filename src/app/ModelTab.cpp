@@ -2,7 +2,11 @@
 
 #include "app/AssemblyFilterProxy.h"
 #include "app/AssemblyTreeModel.h"
+#include "app/ClashJob.h"
+#include "app/ComparisonJob.h"
+#include "app/GeometryCheckJob.h"
 #include "app/MarkupJson.h"
+#include "app/ThicknessJob.h"
 #include "render/ComparisonScene.h"
 #include "render/MarkupScene.h"
 #include "render/MeasureTool.h"
@@ -49,6 +53,11 @@ ModelTab::ModelTab(const OccHandle<Graphic3d_GraphicDriver>& driver, QWidget* pa
 }
 
 ModelTab::~ModelTab() {
+  // Each job cancels and waits for its thread; they read the model, not the presentations.
+  delete _checks.geometryJob;
+  delete _checks.clashJob;
+  delete _checks.thicknessJob;
+  delete _checks.comparisonJob;
   // Presentations must be removed while the viewer still exists (the viewport is deleted
   // after this, as a child widget).
   delete _markupScene; // removes the notes and strokes
@@ -64,6 +73,10 @@ void ModelTab::createMarkupScene() {
   if (_markupScene == nullptr) {
     _markupScene = new render::MarkupScene(_viewport, _scene.get(), this);
   }
+}
+
+bool ModelTab::isChecking() const {
+  return _checks.geometryJob || _checks.clashJob || _checks.thicknessJob || _checks.comparisonJob;
 }
 
 const std::shared_ptr<const core::AssemblyIndex>& ModelTab::model() const {

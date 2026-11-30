@@ -240,10 +240,10 @@ void MainWindow::connectTab(ModelTab* tab) {
     }
     _tab->sectionTool()->cancelPick();
     setSketching(false);
-    if (_tab->thicknessScene()->isShown() || _thicknessJob) {
+    if (_tab->thicknessScene()->isShown() || _tab->checks().thicknessJob) {
       stopThickness();
     }
-    if (_tab->comparisonScene()->isShown() || _comparisonJob) {
+    if (_tab->comparisonScene()->isShown() || _tab->checks().comparisonJob) {
       stopComparison();
     }
     statusBar()->showMessage(tr("Click a face to pin the note to (Esc cancels)."));
@@ -286,11 +286,7 @@ void MainWindow::showImportSummaryOf(ModelTab* tab) {
 }
 
 MainWindow::~MainWindow() {
-  delete _import;           // cancels and waits for a running import
-  delete _geometryCheckJob; // likewise for a running geometry check
-  delete _clashJob;         // and a running clash check
-  delete _thicknessJob;     // and a running thickness measurement
-  delete _comparisonJob;    // and a running comparison
+  delete _import; // cancels and waits for a running import; each tab cancels its own checks
   // The panel and its dock still emit while child widgets are torn down; nothing may reach
   // syncMeasurementWitnesses once the tool is gone.
   disconnect(_measurements, nullptr, this, nullptr);
@@ -385,12 +381,19 @@ void MainWindow::activateTab(ModelTab* tab) {
 
 void MainWindow::leaveTab() {
   ModelTab* tab = _tab;
-  // Until the checks run per tab (Phase 4 of the design), their results belong to the shown
-  // model only, as when a file replaced the previous one.
-  stopGeometryCheck();
-  stopClashCheck();
-  stopThickness();
-  stopComparison();
+  // The tab's checks keep running and keep their results; the rows the panels showed come back
+  // with the tab.
+  ModelTab::Checks& checks = tab->checks();
+  checks.geometryRow = _geometryCheck->currentIndex();
+  checks.clashRow = _clashPanel->currentIndex();
+  checks.comparisonRow = _comparisonPanel->currentRow();
+  if (tab->thicknessScene()->isShown()) {
+    checks.thicknessLimits = std::make_pair(_thicknessPanel->thinLimit(), _thicknessPanel->thickLimit());
+  }
+  if (_thicknessMarker) {
+    tab->viewport()->setOverlayMarker(std::nullopt);
+    _thicknessMarker = false;
+  }
   // A face pick waits for a click in this view: it ends with the view.
   tab->sectionTool()->cancelPick();
   tab->markupScene()->cancelNotePick();
@@ -436,6 +439,7 @@ void MainWindow::enterTab() {
   _explodePanel->setExploded(tab->isExploded());
   _explodePanel->setAvailable(!tab->cannotExplode());
   _comparisonPanel->setShowUnchanged(state.showUnchanged);
+  showChecksOf(tab);
   refreshMarkup();
   onViewportSelectionChanged(); // the tree and Properties follow the tab's selection
 
@@ -448,6 +452,61 @@ void MainWindow::enterTab() {
   setCrashContext(CrashContext::Model, crashModelContext(tab));
   statusBar()->clearMessage();
   updateActions();
+}
+
+void MainWindow::showChecksOf(ModelTab* tab) {
+  const ModelTab::Checks& checks = tab->checks();
+  // Restoring a row must not act as if the user chose it (zooming, the highlight): the tab's
+  // highlight is still drawn in its scene.
+  {
+    const QSignalBlocker blocker(_geometryCheck);
+    if (checks.geometryJob) {
+      _geometryCheck->setRunning(checks.geometryProgress.percent, checks.geometryProgress.stage);
+    } else if (checks.geometryResult && checks.checkedIndex) {
+      _geometryCheck->setResult(*checks.geometryResult, *checks.checkedIndex);
+      _geometryCheck->setCurrentIndex(checks.geometryRow);
+    } else {
+      _geometryCheck->clear();
+    }
+  }
+  {
+    const QSignalBlocker blocker(_clashPanel);
+    if (checks.clashJob) {
+      _clashPanel->setRunning(checks.clashProgress.percent, checks.clashProgress.stage);
+    } else if (checks.clashResult && checks.clashIndex) {
+      _clashPanel->setResult(*checks.clashResult, *checks.clashIndex, _measureOptions);
+      _clashPanel->setCurrentIndex(checks.clashRow);
+    } else {
+      _clashPanel->clear();
+    }
+  }
+  {
+    const QSignalBlocker blocker(_thicknessPanel);
+    if (checks.thicknessJob) {
+      _thicknessPanel->setRunning(checks.thicknessProgress.percent, checks.thicknessProgress.stage);
+    } else if (tab->thicknessScene()->isShown() && tab->thicknessScene()->result()) {
+      _thicknessPanel->setResult(*tab->thicknessScene()->result(), _measureOptions);
+      if (checks.thicknessLimits) {
+        _thicknessPanel->setLimits(checks.thicknessLimits->first, checks.thicknessLimits->second);
+      }
+    } else {
+      _thicknessPanel->clear();
+    }
+  }
+  {
+    const QSignalBlocker blocker(_comparisonPanel);
+    if (checks.comparisonJob) {
+      _comparisonPanel->setRunning(checks.comparisonProgress.percent, checks.comparisonProgress.stage);
+    } else if (tab->comparisonScene()->isShown() && tab->comparisonScene()->result()) {
+      _comparisonPanel->setResult(tab->comparisonScene()->result(),
+                                  QFileInfo(checks.comparisonPath).fileName(), _measureOptions);
+      _comparisonPanel->setCurrentRow(checks.comparisonRow);
+    } else if (!checks.comparisonError.isEmpty()) {
+      _comparisonPanel->setError(checks.comparisonError);
+    } else {
+      _comparisonPanel->clear();
+    }
+  }
 }
 
 void MainWindow::syncActionsToTab() {
@@ -466,7 +525,7 @@ void MainWindow::syncActionsToTab() {
   setChecked(_showMarkupAction, tab->markupScene()->isShown());
   setChecked(_perspectiveAction, tab->viewport()->isPerspective());
   setChecked(_semanticLabelsAction, tab->pmiScene()->semanticLabelsVisible());
-  setChecked(_thicknessAction, tab->thicknessScene()->isShown());
+  setChecked(_thicknessAction, tab->thicknessScene()->isShown() || tab->checks().thicknessJob);
   for (QAction* action : _styleGroup->actions()) {
     setChecked(action, action->data().toInt() == int(tab->scene()->displayStyle()));
   }
@@ -681,8 +740,8 @@ void MainWindow::createDocks() {
   connect(_geometryCheck, &GeometryCheckPanel::issueActivated, this,
           [this](int index) { showGeometryIssue(index, true); });
   connect(_geometryCheck, &GeometryCheckPanel::cancelRequested, this, [this] {
-    if (_geometryCheckJob) {
-      _geometryCheckJob->cancel();
+    if (_tab->checks().geometryJob) {
+      _tab->checks().geometryJob->cancel();
     }
   });
   connect(_geometryCheck, &GeometryCheckPanel::rerunRequested, this, &MainWindow::checkGeometry);
@@ -700,13 +759,14 @@ void MainWindow::createDocks() {
   connect(_clashPanel, &ClashPanel::clashChosen, this, [this](int index) { showClash(index, false); });
   connect(_clashPanel, &ClashPanel::clashActivated, this, [this](int index) { showClash(index, true); });
   connect(_clashPanel, &ClashPanel::cancelRequested, this, [this] {
-    if (_clashJob) {
-      _clashJob->cancel();
+    if (_tab->checks().clashJob) {
+      _tab->checks().clashJob->cancel();
     }
   });
   connect(_clashPanel, &ClashPanel::rerunRequested, this, [this] {
-    if (_clashIndex && _clashIndex == _tab->scene()->model() && !_clashJob) {
-      startClashJob(_clashParts, _clashOptions);
+    if (_tab->checks().clashIndex && _tab->checks().clashIndex == _tab->scene()->model() &&
+        !_tab->checks().clashJob) {
+      startClashJob(_tab->checks().clashParts, _tab->checks().clashOptions);
     }
   });
   // Both panels draw with the same red highlight: whichever is closed stops drawing it.
@@ -721,8 +781,8 @@ void MainWindow::createDocks() {
   tabifyDockWidget(_pmiDock, _thicknessDock);
   _thicknessDock->hide();
   connect(_thicknessPanel, &ThicknessPanel::cancelRequested, this, [this] {
-    if (_thicknessJob) {
-      _thicknessJob->cancel();
+    if (_tab->checks().thicknessJob) {
+      _tab->checks().thicknessJob->cancel();
     }
   });
   connect(_thicknessPanel, &ThicknessPanel::limitsChanged, this, [this](double thin, double thick) {
@@ -738,8 +798,8 @@ void MainWindow::createDocks() {
   tabifyDockWidget(_messagesDock, _comparisonDock);
   _comparisonDock->hide();
   connect(_comparisonPanel, &ComparisonPanel::cancelRequested, this, [this] {
-    if (_comparisonJob) {
-      _comparisonJob->cancel();
+    if (_tab->checks().comparisonJob) {
+      _tab->checks().comparisonJob->cancel();
     }
   });
   connect(_comparisonPanel, &ComparisonPanel::endRequested, this, [this] {
@@ -747,8 +807,8 @@ void MainWindow::createDocks() {
     statusBar()->showMessage(tr("Comparison ended."), 4000);
   });
   connect(_comparisonPanel, &ComparisonPanel::compareAgainRequested, this, [this](double tolerance) {
-    if (_tab->comparisonScene()->isShown() && !_comparisonJob) {
-      startComparison(_comparisonPath, _tab->comparisonScene()->other(), tolerance);
+    if (_tab->comparisonScene()->isShown() && !_tab->checks().comparisonJob) {
+      startComparison(_tab->checks().comparisonPath, _tab->comparisonScene()->other(), tolerance);
     }
   });
   connect(_comparisonPanel, &ComparisonPanel::changeChosen, this,
@@ -1148,8 +1208,8 @@ void MainWindow::applyMeasureOptions() {
     tab->comparisonScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
   }
   if (_tab->comparisonScene()->isShown()) {
-    _comparisonPanel->setResult(_tab->comparisonScene()->result(), QFileInfo(_comparisonPath).fileName(),
-                                _measureOptions);
+    _comparisonPanel->setResult(_tab->comparisonScene()->result(),
+                                QFileInfo(_tab->checks().comparisonPath).fileName(), _measureOptions);
     _tab->viewport()->invalidateScene();
   }
   if (_tab->thicknessScene()->isShown()) {
@@ -1183,11 +1243,11 @@ void MainWindow::setMeasureMode(int mode) {
     _tab->markupScene()->cancelNotePick();
     setSketching(false);
     // Measuring picks faces, edges and vertices, which the thickness colors do not offer.
-    if (_tab->thicknessScene()->isShown() || _thicknessJob) {
+    if (_tab->thicknessScene()->isShown() || _tab->checks().thicknessJob) {
       stopThickness();
       statusBar()->showMessage(tr("Wall thickness view turned off to measure."), 4000);
     }
-    if (_tab->comparisonScene()->isShown() || _comparisonJob) {
+    if (_tab->comparisonScene()->isShown() || _tab->checks().comparisonJob) {
       stopComparison();
       statusBar()->showMessage(tr("Comparison ended to measure."), 4000);
     }
@@ -1263,7 +1323,7 @@ void MainWindow::checkGeometry() {
     statusBar()->showMessage(tr("Open a model to check its geometry."), 4000);
     return;
   }
-  if (_geometryCheckJob) {
+  if (_tab->checks().geometryJob) {
     return;
   }
   const std::vector<core::NodeId> selection =
@@ -1276,53 +1336,85 @@ void MainWindow::checkGeometry() {
     return;
   }
   clearHighlight(Highlight::GeometryIssue);
-  _checkedIndex.reset();
+  ModelTab* tab = _tab;
+  ModelTab::Checks& checks = tab->checks();
+  checks.checkedIndex.reset();
+  checks.geometryResult.reset();
+  checks.geometryRow = -1;
+  checks.geometryProgress = {};
   _geometryCheckDock->show();
   _geometryCheckDock->raise();
   _geometryCheck->setRunning(0, QString());
-  _geometryCheckJob = new GeometryCheckJob(index, std::move(parts), this);
-  connect(_geometryCheckJob, &GeometryCheckJob::progress, _geometryCheck, &GeometryCheckPanel::setRunning);
-  connect(_geometryCheckJob, &GeometryCheckJob::finished, this, &MainWindow::onGeometryCheckFinished);
+  // A child of the tab: closing the tab cancels it. It keeps running while another tab is shown.
+  auto* job = new GeometryCheckJob(index, std::move(parts), tab);
+  checks.geometryJob = job;
+  const QPointer<ModelTab> guard(tab);
+  connect(job, &GeometryCheckJob::progress, this, [this, guard](int percent, const QString& stage) {
+    if (guard) {
+      guard->checks().geometryProgress = {percent, stage};
+      if (guard == _tab) {
+        _geometryCheck->setRunning(percent, stage);
+      }
+    }
+  });
+  connect(job, &GeometryCheckJob::finished, this, [this, guard] {
+    if (guard) {
+      onGeometryCheckFinished(guard);
+    }
+  });
   statusBar()->showMessage(tr("Checking geometry..."));
-  _geometryCheckJob->start();
-  trackCrashActivity(_geometryCheckJob);
+  job->start();
+  trackCrashActivity(job);
   updateActions();
   _tab->viewport()->invalidateScene();
 }
 
-bool MainWindow::isCheckingGeometry() const {
-  return !_geometryCheckJob.isNull();
+// A message about a check: names the file when its tab is not the one shown.
+QString MainWindow::aboutTab(const ModelTab* tab, const QString& message) const {
+  if (tab == _tab) {
+    return message;
+  }
+  return tr("%1: %2").arg(QFileInfo(tab->path()).fileName(), message);
 }
 
-void MainWindow::onGeometryCheckFinished() {
-  GeometryCheckJob* job = _geometryCheckJob;
+bool MainWindow::isCheckingGeometry() const {
+  return !_tab->checks().geometryJob.isNull();
+}
+
+void MainWindow::onGeometryCheckFinished(ModelTab* tab) {
+  ModelTab::Checks& checks = tab->checks();
+  GeometryCheckJob* job = checks.geometryJob;
   if (job == nullptr) {
     return;
   }
   const core::GeometryCheckResult& result = job->result();
-  if (job->index() == _tab->scene()->model()) {
-    _checkedIndex = job->index();
-    _geometryCheck->setResult(result, *_checkedIndex);
-    statusBar()->showMessage(GeometryCheckPanel::summaryOf(result), 10000);
-  } else {
+  const bool shown = tab == _tab;
+  if (job->index() == tab->model()) {
+    checks.checkedIndex = job->index();
+    checks.geometryResult = result;
+    if (shown) {
+      _geometryCheck->setResult(result, *checks.checkedIndex);
+    }
+    statusBar()->showMessage(aboutTab(tab, GeometryCheckPanel::summaryOf(result)), 10000);
+  } else if (shown) {
     _geometryCheck->clear(); // the model changed while the check ran
   }
   job->deleteLater();
-  _geometryCheckJob = nullptr;
+  checks.geometryJob = nullptr;
   updateActions();
 }
 
 void MainWindow::showGeometryIssue(int index, bool zoom) {
   const std::vector<core::GeometryIssue>& issues = _geometryCheck->issues();
   const bool panelOpen = _geometryCheckDock->toggleViewAction()->isChecked();
-  if (!panelOpen || !_checkedIndex || _checkedIndex != _tab->scene()->model() || index < 0 ||
-      index >= static_cast<int>(issues.size())) {
+  if (!panelOpen || !_tab->checks().checkedIndex || _tab->checks().checkedIndex != _tab->scene()->model() ||
+      index < 0 || index >= static_cast<int>(issues.size())) {
     clearHighlight(Highlight::GeometryIssue);
     _tab->viewport()->invalidateScene();
     return;
   }
   const core::GeometryIssue& issue = issues[static_cast<size_t>(index)];
-  const TopoDS_Shape worldShape = issue.shape.Moved(_checkedIndex->node(issue.part).location);
+  const TopoDS_Shape worldShape = issue.shape.Moved(_tab->checks().checkedIndex->node(issue.part).location);
   showHighlight(Highlight::GeometryIssue, worldShape);
   if (zoom) {
     Bnd_Box box;
@@ -1340,14 +1432,16 @@ void MainWindow::showGeometryIssue(int index, bool zoom) {
 }
 
 void MainWindow::stopGeometryCheck() {
-  delete _geometryCheckJob; // cancels and waits; its result is not wanted
-  _checkedIndex.reset();
+  delete _tab->checks().geometryJob; // cancels and waits; its result is not wanted
+  _tab->checks().checkedIndex.reset();
+  _tab->checks().geometryResult.reset();
+  _tab->checks().geometryRow = -1;
   _geometryCheck->clear();
   clearHighlight(Highlight::GeometryIssue);
 }
 
 void MainWindow::checkClashes() {
-  if (!_tab->scene()->model() || _clashJob) {
+  if (!_tab->scene()->model() || _tab->checks().clashJob) {
     return;
   }
   ClashDialog dialog(this);
@@ -1357,7 +1451,7 @@ void MainWindow::checkClashes() {
 }
 
 bool MainWindow::isCheckingClashes() const {
-  return !_clashJob.isNull();
+  return !_tab->checks().clashJob.isNull();
 }
 
 void MainWindow::checkClashesWith(const core::ClashOptions& options) {
@@ -1365,7 +1459,7 @@ void MainWindow::checkClashesWith(const core::ClashOptions& options) {
     statusBar()->showMessage(tr("Open a model to check it for clashes."), 4000);
     return;
   }
-  if (_clashJob) {
+  if (_tab->checks().clashJob) {
     return;
   }
   const std::vector<core::NodeId> selection =
@@ -1384,45 +1478,68 @@ void MainWindow::checkClashesWith(const core::ClashOptions& options) {
 void MainWindow::startClashJob(std::vector<core::NodeId> parts, const core::ClashOptions& options) {
   const std::shared_ptr<const core::AssemblyIndex> index = _tab->scene()->model();
   clearHighlight(Highlight::Clash);
-  _clashIndex.reset();
-  _clashParts = parts;
-  _clashOptions = options;
+  ModelTab* tab = _tab;
+  ModelTab::Checks& checks = tab->checks();
+  checks.clashIndex.reset();
+  checks.clashResult.reset();
+  checks.clashRow = -1;
+  checks.clashProgress = {};
+  checks.clashParts = parts;
+  checks.clashOptions = options;
   _clashDock->show();
   _clashDock->raise();
   _clashPanel->setRunning(0, QString());
-  _clashJob = new ClashJob(index, std::move(parts), options, this);
-  connect(_clashJob, &ClashJob::progress, _clashPanel, &ClashPanel::setRunning);
-  connect(_clashJob, &ClashJob::finished, this, &MainWindow::onClashCheckFinished);
+  auto* job = new ClashJob(index, std::move(parts), options, tab); // closing the tab cancels it
+  checks.clashJob = job;
+  const QPointer<ModelTab> guard(tab);
+  connect(job, &ClashJob::progress, this, [this, guard](int percent, const QString& stage) {
+    if (guard) {
+      guard->checks().clashProgress = {percent, stage};
+      if (guard == _tab) {
+        _clashPanel->setRunning(percent, stage);
+      }
+    }
+  });
+  connect(job, &ClashJob::finished, this, [this, guard] {
+    if (guard) {
+      onClashCheckFinished(guard);
+    }
+  });
   statusBar()->showMessage(tr("Checking clashes..."));
-  _clashJob->start();
-  trackCrashActivity(_clashJob);
+  job->start();
+  trackCrashActivity(job);
   updateActions();
   _tab->viewport()->invalidateScene();
 }
 
-void MainWindow::onClashCheckFinished() {
-  ClashJob* job = _clashJob;
+void MainWindow::onClashCheckFinished(ModelTab* tab) {
+  ModelTab::Checks& checks = tab->checks();
+  ClashJob* job = checks.clashJob;
   if (job == nullptr) {
     return;
   }
   const core::ClashResult& result = job->result();
-  if (job->index() == _tab->scene()->model()) {
-    _clashIndex = job->index();
-    _clashPanel->setResult(result, *_clashIndex, _measureOptions);
-    statusBar()->showMessage(ClashPanel::summaryOf(result), 10000);
-  } else {
+  const bool shown = tab == _tab;
+  if (job->index() == tab->model()) {
+    checks.clashIndex = job->index();
+    checks.clashResult = result;
+    if (shown) {
+      _clashPanel->setResult(result, *checks.clashIndex, _measureOptions);
+    }
+    statusBar()->showMessage(aboutTab(tab, ClashPanel::summaryOf(result)), 10000);
+  } else if (shown) {
     _clashPanel->clear(); // the model changed while the check ran
   }
   job->deleteLater();
-  _clashJob = nullptr;
+  checks.clashJob = nullptr;
   updateActions();
 }
 
 void MainWindow::showClash(int index, bool zoom) {
   const std::vector<core::Clash>& clashes = _clashPanel->clashes();
   const bool panelOpen = _clashDock->toggleViewAction()->isChecked();
-  if (!panelOpen || !_clashIndex || _clashIndex != _tab->scene()->model() || index < 0 ||
-      index >= static_cast<int>(clashes.size())) {
+  if (!panelOpen || !_tab->checks().clashIndex || _tab->checks().clashIndex != _tab->scene()->model() ||
+      index < 0 || index >= static_cast<int>(clashes.size())) {
     clearHighlight(Highlight::Clash);
     _tab->viewport()->invalidateScene();
     return;
@@ -1454,15 +1571,17 @@ void MainWindow::clearHighlight(Highlight owner) {
 }
 
 void MainWindow::stopClashCheck() {
-  delete _clashJob; // cancels and waits; its result is not wanted
-  _clashIndex.reset();
-  _clashParts.clear();
+  delete _tab->checks().clashJob; // cancels and waits; its result is not wanted
+  _tab->checks().clashIndex.reset();
+  _tab->checks().clashResult.reset();
+  _tab->checks().clashRow = -1;
+  _tab->checks().clashParts.clear();
   _clashPanel->clear();
   clearHighlight(Highlight::Clash);
 }
 
 bool MainWindow::isMeasuringThickness() const {
-  return !_thicknessJob.isNull();
+  return !_tab->checks().thicknessJob.isNull();
 }
 
 bool MainWindow::isThicknessShown() const {
@@ -1498,37 +1617,66 @@ void MainWindow::showWallThickness(bool on) {
   _thicknessDock->show();
   _thicknessDock->raise();
   _thicknessPanel->setRunning(0, QString());
-  _thicknessJob = new ThicknessJob(index, std::move(parts), this);
-  connect(_thicknessJob, &ThicknessJob::progress, _thicknessPanel, &ThicknessPanel::setRunning);
-  connect(_thicknessJob, &ThicknessJob::finished, this, &MainWindow::onThicknessFinished);
+  ModelTab* tab = _tab;
+  tab->checks().thicknessProgress = {};
+  tab->checks().thicknessLimits.reset();
+  auto* job = new ThicknessJob(index, std::move(parts), tab); // closing the tab cancels it
+  tab->checks().thicknessJob = job;
+  const QPointer<ModelTab> guard(tab);
+  connect(job, &ThicknessJob::progress, this, [this, guard](int percent, const QString& stage) {
+    if (guard) {
+      guard->checks().thicknessProgress = {percent, stage};
+      if (guard == _tab) {
+        _thicknessPanel->setRunning(percent, stage);
+      }
+    }
+  });
+  connect(job, &ThicknessJob::finished, this, [this, guard] {
+    if (guard) {
+      onThicknessFinished(guard);
+    }
+  });
   statusBar()->showMessage(tr("Measuring wall thickness..."));
-  _thicknessJob->start();
-  trackCrashActivity(_thicknessJob);
+  job->start();
+  trackCrashActivity(job);
 }
 
-void MainWindow::onThicknessFinished() {
-  ThicknessJob* job = _thicknessJob;
+void MainWindow::onThicknessFinished(ModelTab* tab) {
+  ThicknessJob* job = tab->checks().thicknessJob;
   if (job == nullptr) {
     return;
   }
   const std::shared_ptr<const core::ThicknessResult> result = job->result();
   job->deleteLater();
-  _thicknessJob = nullptr;
-  if (!result || job->index() != _tab->scene()->model()) {
-    stopThickness();
+  tab->checks().thicknessJob = nullptr;
+  const bool shown = tab == _tab;
+  if (!result || job->index() != tab->model()) {
+    if (shown) {
+      stopThickness();
+    } else {
+      tab->thicknessScene()->clear();
+    }
+    updateActions();
     return;
   }
-  _thicknessPanel->setResult(*result, _measureOptions);
+  const QString summary = ThicknessPanel::summaryOf(*result, _measureOptions);
+  if (shown) {
+    _thicknessPanel->setResult(*result, _measureOptions);
+  }
   if (result->cancelled) {
-    const QSignalBlocker blocker(_thicknessAction);
-    _thicknessAction->setChecked(false);
-    statusBar()->showMessage(_thicknessPanel->summary(), 5000);
+    if (shown) {
+      const QSignalBlocker blocker(_thicknessAction);
+      _thicknessAction->setChecked(false);
+    }
+    statusBar()->showMessage(aboutTab(tab, summary), 5000);
+    updateActions();
     return;
   }
-  _tab->thicknessScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
-  _tab->thicknessScene()->show(result, *job->index());
-  statusBar()->showMessage(_thicknessPanel->summary(), 10000);
-  _tab->viewport()->invalidateScene();
+  tab->thicknessScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
+  tab->thicknessScene()->show(result, *job->index());
+  statusBar()->showMessage(aboutTab(tab, summary), 10000);
+  tab->viewport()->invalidateScene();
+  updateActions();
 }
 
 // While the thickness view is on, the overlay marker shows the thickness under the cursor.
@@ -1556,7 +1704,8 @@ void MainWindow::onThicknessHover() {
 }
 
 void MainWindow::stopThickness() {
-  delete _thicknessJob; // cancels and waits; its result is not wanted
+  delete _tab->checks().thicknessJob; // cancels and waits; its result is not wanted
+  _tab->checks().thicknessLimits.reset();
   _tab->thicknessScene()->clear();
   _thicknessPanel->clear();
   if (_thicknessMarker) {
@@ -1568,7 +1717,7 @@ void MainWindow::stopThickness() {
 }
 
 bool MainWindow::isComparing() const {
-  return !_comparisonJob.isNull();
+  return !_tab->checks().comparisonJob.isNull();
 }
 
 bool MainWindow::isComparisonShown() const {
@@ -1576,7 +1725,7 @@ bool MainWindow::isComparisonShown() const {
 }
 
 void MainWindow::compareWithDialog() {
-  if (!_tab->scene()->model() || _comparisonJob) {
+  if (!_tab->scene()->model() || _tab->checks().comparisonJob) {
     return;
   }
   QSettings settings;
@@ -1598,58 +1747,87 @@ void MainWindow::compareWith(const QString& path) {
 
 void MainWindow::startComparison(const QString& path, std::shared_ptr<const core::AssemblyIndex> other,
                                  double tolerance) {
-  if (_comparisonJob) {
+  if (_tab->checks().comparisonJob) {
     return;
   }
   setMeasureMode(-1); // the colored parts cannot be picked for measuring
   stopThickness();    // both views color the parts
   collapseExplode();  // changes are compared and drawn on the assembled model
   _tab->comparisonScene()->clear();
-  _comparisonPath = path;
+  ModelTab* tab = _tab;
+  ModelTab::Checks& checks = tab->checks();
+  checks.comparisonPath = path;
+  checks.comparisonError.clear();
+  checks.comparisonRow = -1;
+  checks.comparisonProgress = {};
   _comparisonDock->show();
   _comparisonDock->raise();
   _comparisonPanel->setRunning(0, QString());
   core::ComparisonOptions options;
   options.tolerance = tolerance;
-  _comparisonJob = new ComparisonJob(_tab->scene()->model(), path, std::move(other), options, this);
-  connect(_comparisonJob, &ComparisonJob::progress, _comparisonPanel, &ComparisonPanel::setRunning);
-  connect(_comparisonJob, &ComparisonJob::finished, this, &MainWindow::onComparisonFinished);
+  // A child of the tab: closing the tab cancels it.
+  auto* job = new ComparisonJob(tab->model(), path, std::move(other), options, tab);
+  checks.comparisonJob = job;
+  const QPointer<ModelTab> guard(tab);
+  connect(job, &ComparisonJob::progress, this, [this, guard](int percent, const QString& stage) {
+    if (guard) {
+      guard->checks().comparisonProgress = {percent, stage};
+      if (guard == _tab) {
+        _comparisonPanel->setRunning(percent, stage);
+      }
+    }
+  });
+  connect(job, &ComparisonJob::finished, this, [this, guard] {
+    if (guard) {
+      onComparisonFinished(guard);
+    }
+  });
   statusBar()->showMessage(tr("Comparing with %1...").arg(QFileInfo(path).fileName()));
-  _comparisonJob->start();
-  trackCrashActivity(_comparisonJob);
+  job->start();
+  trackCrashActivity(job);
   updateActions();
   _tab->viewport()->invalidateScene();
 }
 
-void MainWindow::onComparisonFinished() {
-  ComparisonJob* job = _comparisonJob;
+void MainWindow::onComparisonFinished(ModelTab* tab) {
+  ComparisonJob* job = tab->checks().comparisonJob;
   if (job == nullptr) {
     return;
   }
   job->deleteLater();
-  _comparisonJob = nullptr;
+  tab->checks().comparisonJob = nullptr;
   updateActions();
+  const bool shown = tab == _tab;
   const QString name = QFileInfo(job->otherPath()).fileName();
-  if (job->current() != _tab->scene()->model()) {
-    _comparisonPanel->clear(); // the model changed meanwhile
+  if (job->current() != tab->model()) {
+    if (shown) {
+      _comparisonPanel->clear(); // the model changed meanwhile
+    }
     return;
   }
   if (!job->error().empty()) {
     const QString message = tr("Could not open %1: %2").arg(name, QString::fromStdString(job->error()));
-    _comparisonPanel->setError(message);
-    statusBar()->showMessage(message, 8000);
+    tab->checks().comparisonError = message;
+    if (shown) {
+      _comparisonPanel->setError(message);
+    }
+    statusBar()->showMessage(aboutTab(tab, message), 8000);
     return;
   }
   if (job->cancelled() || !job->result()) {
-    _comparisonPanel->clear();
-    statusBar()->showMessage(tr("Comparison cancelled."), 4000);
+    if (shown) {
+      _comparisonPanel->clear();
+    }
+    statusBar()->showMessage(aboutTab(tab, tr("Comparison cancelled.")), 4000);
     return;
   }
-  _tab->comparisonScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
-  _tab->comparisonScene()->show(job->result(), *job->current(), job->other(), job->options().tolerance);
-  _comparisonPanel->setResult(job->result(), name, _measureOptions);
-  statusBar()->showMessage(_comparisonPanel->summary(), 10000);
-  _tab->viewport()->invalidateScene();
+  tab->comparisonScene()->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
+  tab->comparisonScene()->show(job->result(), *job->current(), job->other(), job->options().tolerance);
+  if (shown) {
+    _comparisonPanel->setResult(job->result(), name, _measureOptions);
+  }
+  statusBar()->showMessage(aboutTab(tab, ComparisonPanel::summaryOf(*job->result(), name)), 10000);
+  tab->viewport()->invalidateScene();
 }
 
 void MainWindow::showChange(int changeIndex, bool zoom) {
@@ -1675,7 +1853,8 @@ void MainWindow::showChange(int changeIndex, bool zoom) {
 }
 
 void MainWindow::stopComparison() {
-  delete _comparisonJob; // cancels and waits; its result is not wanted
+  delete _tab->checks().comparisonJob; // cancels and waits; its result is not wanted
+  _tab->checks().comparisonError.clear();
   _tab->comparisonScene()->clear();
   _comparisonPanel->clear();
   _tab->viewport()->invalidateScene();
@@ -1748,11 +1927,16 @@ void MainWindow::updateCrashActivity() {
   };
   add(_import != nullptr, "importing");
   add(_export != nullptr, "exporting geometry");
-  add(_geometryCheckJob != nullptr, "checking geometry");
-  add(_clashJob != nullptr, "checking clashes");
-  add(_thicknessJob != nullptr, "measuring wall thickness");
+  // Checks run in the background of every tab, not only the one shown.
+  const std::vector<ModelTab*> tabs = allTabs();
+  const auto anyTab = [&tabs](auto&& running) { return std::any_of(tabs.begin(), tabs.end(), running); };
+  add(anyTab([](const ModelTab* tab) { return tab->checks().geometryJob != nullptr; }), "checking geometry");
+  add(anyTab([](const ModelTab* tab) { return tab->checks().clashJob != nullptr; }), "checking clashes");
+  add(anyTab([](const ModelTab* tab) { return tab->checks().thicknessJob != nullptr; }),
+      "measuring wall thickness");
   add(_tab->thicknessScene()->isShown(), "wall thickness view");
-  add(_comparisonJob != nullptr, "comparing revisions");
+  add(anyTab([](const ModelTab* tab) { return tab->checks().comparisonJob != nullptr; }),
+      "comparing revisions");
   add(_tab->comparisonScene()->isShown(), "comparison view");
   add(_tab->measureTool()->isActive(), "measuring");
   add(_tab->sectionTool()->isActive(), "section view");
@@ -1795,7 +1979,7 @@ void MainWindow::updateActions() {
     _previousTabAction->setEnabled(_tabs->count() > 1);
   }
   if (_compareAction != nullptr) {
-    _compareAction->setEnabled(hasModel && !_comparisonJob);
+    _compareAction->setEnabled(hasModel && !_tab->checks().comparisonJob);
   }
   _exportGeometryAction->setEnabled(hasModel && !_export);
   _exportPartsListAction->setEnabled(hasModel);
@@ -1832,8 +2016,8 @@ void MainWindow::updateActions() {
     // A mesh file (docs/designs/mesh-import.md) has no exact faces, edges or circles to pick.
     const bool exact = hasModel && !isMeshModel();
     _massPropertiesAction->setEnabled(hasModel);
-    _checkGeometryAction->setEnabled(exact && !_geometryCheckJob);
-    _checkClashesAction->setEnabled(exact && !_clashJob);
+    _checkGeometryAction->setEnabled(exact && !_tab->checks().geometryJob);
+    _checkClashesAction->setEnabled(exact && !_tab->checks().clashJob);
     _thicknessAction->setEnabled(hasModel);
     for (QAction* action : _measureGroup->actions()) {
       action->setEnabled(exact);
@@ -2345,8 +2529,8 @@ void MainWindow::setExploded(bool on) {
     note(_tab->sectionTool()->isPicking() || _tab->markupScene()->isPickingNote(), tr("the face pick"));
     note(_tab->markupScene()->isSketching(), tr("sketching"));
     note(_tab->sectionTool()->isActive(), tr("the section view"));
-    note(_tab->thicknessScene()->isShown() || _thicknessJob, tr("wall thickness"));
-    note(_tab->comparisonScene()->isShown() || _comparisonJob, tr("the comparison"));
+    note(_tab->thicknessScene()->isShown() || _tab->checks().thicknessJob, tr("wall thickness"));
+    note(_tab->comparisonScene()->isShown() || _tab->checks().comparisonJob, tr("the comparison"));
     note(_tab->highlight() != Highlight::None, tr("the check highlight"));
     setMeasureMode(-1);
     _tab->sectionTool()->cancelPick();
@@ -2355,10 +2539,10 @@ void MainWindow::setExploded(bool on) {
     if (_tab->sectionTool()->isActive()) {
       setSectionView(false);
     }
-    if (_tab->thicknessScene()->isShown() || _thicknessJob) {
+    if (_tab->thicknessScene()->isShown() || _tab->checks().thicknessJob) {
       stopThickness();
     }
-    if (_tab->comparisonScene()->isShown() || _comparisonJob) {
+    if (_tab->comparisonScene()->isShown() || _tab->checks().comparisonJob) {
       stopComparison();
     }
     clearHighlight(Highlight::GeometryIssue);

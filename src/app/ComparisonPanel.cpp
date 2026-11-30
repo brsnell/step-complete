@@ -230,6 +230,11 @@ int ComparisonPanel::currentChange() const {
   return item == nullptr ? -1 : item->data(0, ChangeRole).toInt();
 }
 
+int ComparisonPanel::currentRow() const {
+  const QTreeWidgetItem* item = _tree->currentItem();
+  return item == nullptr ? -1 : _tree->indexOfTopLevelItem(const_cast<QTreeWidgetItem*>(item));
+}
+
 void ComparisonPanel::setCurrentRow(int row) {
   _tree->setCurrentItem(row >= 0 && row < rowCount() ? _tree->topLevelItem(row) : nullptr);
 }
