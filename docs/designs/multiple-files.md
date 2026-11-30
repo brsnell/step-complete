@@ -1,6 +1,6 @@
 # Multiple open files (tabs)
 
-Status: DRAFT (2026-11-30), for review
+Status: APPROVED (2026-11-30)
 
 ## What
 
@@ -18,7 +18,7 @@ the model and throws away its measurements, section planes and check results (th
 panel plan, `docs/superpowers/plans/2026-11-20-measurements-panel.md`, made "clear on open" the
 rule precisely because there was only one model). Tabs remove that loss.
 
-## Decisions (proposed; confirm in review)
+## Decisions
 
 1. **Open adds a tab.** File > Open, Recent, drag-and-drop and command-line paths open in a new
    tab and make it current. A file that is already open is not opened twice: its tab becomes
@@ -203,9 +203,36 @@ several tabs. Add `MainWindow::currentTab()` (and `ModelTab::viewport()`, `measu
 - **macOS drawable choice** (TODOS, Viewport) applies to every tab's viewport; still untested
   on real hardware.
 
-## Out of scope
+## Out of scope (planned later, see `TODOS.md`)
 
 - Restoring the open tabs at the next start.
-- Side-by-side (split) views of two tabs, or linked cameras.
+- Side-by-side (split) views of two tabs, with optionally linked cameras.
 - Measuring between two files.
 - Tearing a tab off into its own window.
+- Building a new model from instances of open models (see below).
+
+## Later: what this design must not block
+
+These come after tabs. They are not built here, but Phases 1 to 4 keep them possible:
+
+- **Side-by-side views and tear-off windows.** Keep "the model" and "a view of it" apart inside
+  `ModelTab`: the loaded model, its store data and its job results in one object, the
+  viewport and per-view state (camera, section planes, selection) in another. A split view or
+  a torn-off window is then a second view on the same model, and the panels follow whichever
+  view has focus (`activateTab` becomes "activate view"). Moving a `QOpenGLWidget` to another
+  top-level window recreates its GL context, so `OcctViewport` will need to re-initialize its
+  OCCT view on `aboutToBeDestroyed` / `initializeGL`; the Phase 0 spike should note what that
+  takes.
+- **Measuring between two files.** A measurement whose two picks come from different models
+  needs one coordinate frame for both: either both models shown in one view (side by side in
+  one scene, each with a placement), or a placement per tab. Keep `core::Measurement` free of
+  any "one model" assumption; picks already carry world points.
+- **Building a new model from instances (a simple 3D assembly editor).** A new or existing
+  tab holds an *assembly being edited*: instances of parts or sub-assemblies taken from open
+  models, each with its own placement (move, rotate, snap to faces/edges), saved as a new STEP
+  file (XCAF document written with `STEPCAFControl_Writer`, keeping names, colors and, where
+  possible, PMI). Implications for this design: a `ModelTab`'s model must not have to come
+  from a file (an "Untitled" tab, with a save path chosen later and a "modified" mark on the
+  tab), closing such a tab *does* need a "save changes?" prompt (decision 6 then gets an
+  exception), and `SceneManager` / `AssemblyIndex` will need to accept a model that changes
+  after load. That last point is the largest change and needs its own design.

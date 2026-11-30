@@ -116,6 +116,58 @@ note would also need to say whether it follows the plane.
 **Priority:** P3
 **Depends on:** Crash reports coming in from Linux or macOS.
 
+## Multiple files (after tabs)
+
+Tabs are designed in [docs/designs/multiple-files.md](docs/designs/multiple-files.md). These
+build on them; each gets its own design before work starts. The design's "Later" section lists
+what the tabs work must keep possible for each.
+
+### Side-by-side views
+
+**What:** Show two tabs (or two views of one model) next to each other, with an option to link their cameras.
+
+**Why:** Comparing two revisions or mating parts by eye without switching tabs.
+
+**Effort:** M
+**Priority:** P2
+**Depends on:** Tabs.
+
+### Measuring between two files
+
+**What:** A measurement whose picks come from two different open models.
+
+**Why:** Checking how a part fits a mating part that lives in another file.
+
+**Context:** Needs one coordinate frame for both models (shown together, each with a placement).
+
+**Effort:** M
+**Priority:** P2
+**Depends on:** Side-by-side views, or showing two models in one view.
+
+### Tear a tab off into its own window
+
+**What:** Drag a tab out of the tab bar to open it in a new window (and back).
+
+**Why:** Multi-monitor work.
+
+**Context:** Moving a `QOpenGLWidget` to another window recreates its GL context; `OcctViewport` must re-initialize.
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** Tabs.
+
+### Build a new model from instances of open models
+
+**What:** Create a new file, or add to an open one, by placing instances of parts and sub-assemblies from open models (move, rotate, snap), and save the result as STEP: a simple 3D assembly editor.
+
+**Why:** Users want to lay out assemblies from existing parts without a full CAD package.
+
+**Context:** Turns the viewer into an editor: untitled and modified tabs, save prompts, and a scene and assembly index that change after load. Largest of these; needs its own design.
+
+**Effort:** L
+**Priority:** P2
+**Depends on:** Tabs; ideally side-by-side views.
+
 ## Deferred
 
 ### Bundled Mesa `opengl32.dll` for software rendering on Windows
