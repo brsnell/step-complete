@@ -5,6 +5,10 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-11-30
+
+Windows installer and portable zip, Linux AppImage, and the Windows debug symbols.
+
 ### Fixed
 - Windows: opening a file could crash with "OpenGl_Window::CreateWindow: wglShareLists failed"
   (seen on Intel Iris Xe). Each tab's 3D view now has an OpenGL driver of its own instead of
