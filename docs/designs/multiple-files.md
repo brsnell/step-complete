@@ -137,9 +137,18 @@ viewport. Results under Xvfb + Mesa llvmpipe (Qt 6.4.2, OCCT 7.6.3, the `dev` pr
   rounds of opening and closing six tabs, the memory left after closing falls to 0, so there
   is no per-tab leak. A real model's mesh, not the viewport, dominates a tab's cost.
 
-**Decision:** share one driver (decision 2 stands). Untested: Windows and macOS (CI does not
+**Decision (reversed in 1.7.1):** share one driver (decision 2 stands). Untested: Windows and macOS (CI does not
 run the render tests there), and a real GPU driver, where each context costs more than with
 llvmpipe; check on the Windows machine with Phase 3.
+
+**Reversed after 1.7.0 (2026-11-30).** On Windows with Intel Iris Xe, opening a file crashed:
+the new tab's viewport, on the shared driver, made OCCT's `OpenGl_Window` call `wglShareLists`
+from the first viewport's context to Qt's new one. Qt has already created objects in that
+context (and `AA_ShareOpenGLContexts` already shares it), so the driver refuses with
+`ERROR_INVALID_OPERATION` and OCCT throws. Each tab now creates its own driver (about 1 MB more
+per tab, per the numbers above), and `initializeGL` turns an OCCT failure in `SetWindow` into
+the viewport's GL error instead of an uncaught exception. `OcctViewport` still takes an optional
+driver, and `MultiViewportTest` still covers both modes.
 
 ### Phase 1: extract `ModelTab`, still one model (done 2026-11-30)
 

@@ -26,6 +26,7 @@
 #include <NCollection_Vec2.hxx>
 #include <Precision.hxx>
 #include <Prs3d_DatumAspect.hxx>
+#include <Standard_Failure.hxx>
 #include <Standard_Version.hxx>
 #include <V3d_AmbientLight.hxx>
 #include <V3d_DirectionalLight.hxx>
@@ -304,7 +305,14 @@ void OcctViewport::initializeGL() {
   }
   window->SetNativeHandle(drawable);
   window->SetSize(widthPx, heightPx);
-  _view->SetWindow(window, glCtx->RenderingContext());
+  try {
+    _view->SetWindow(window, glCtx->RenderingContext());
+  } catch (const Standard_Failure& ex) {
+    // e.g. OpenGl_Window's wglShareLists refused by the driver: report it, do not abort.
+    failGl(
+        tr("OCCT could not attach to the OpenGL window: %1").arg(QString::fromUtf8(ex.GetMessageString())));
+    return;
+  }
 
   if (firstInit) {
     _viewCube->SetSize(55.0 * dpr, false);
