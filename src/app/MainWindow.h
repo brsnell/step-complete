@@ -12,7 +12,6 @@
 #include "core/PartsList.h"
 #include "core/PmiModel.h"
 
-
 #include <QColor>
 #include <QMainWindow>
 #include <QPointer>
