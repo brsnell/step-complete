@@ -1,0 +1,211 @@
+# Multiple open files (tabs)
+
+Status: DRAFT (2026-11-30), for review
+
+## What
+
+Several models can be open at once, one per **tab** in a tab bar across the top of the 3D view.
+Each tab shows the file name, has an **×** to close it, and a tooltip with the full path.
+Switching tabs switches everything that belongs to a model: the 3D view and camera, the
+Assembly tree (selection, expansion, filter text), Properties, Import Messages, Measurements,
+PMI, Section, Exploded View, Markup, Geometry Check, Clashes, Wall Thickness, Comparison,
+saved views, materials and part colors. Coming back to a tab finds it exactly as it was left.
+
+## Why
+
+Users compare parts and look up a mating part while measuring another. Today **Open** replaces
+the model and throws away its measurements, section planes and check results (the Measurements
+panel plan, `docs/superpowers/plans/2026-11-20-measurements-panel.md`, made "clear on open" the
+rule precisely because there was only one model). Tabs remove that loss.
+
+## Decisions (proposed; confirm in review)
+
+1. **Open adds a tab.** File > Open, Recent, drag-and-drop and command-line paths open in a new
+   tab and make it current. A file that is already open is not opened twice: its tab becomes
+   current (compare on the absolute, canonical path).
+2. **One 3D view per tab.** Each tab owns its own `OcctViewport` (its own `V3d_Viewer`,
+   `V3d_View` and `AIS_InteractiveContext`) and its own render-layer objects (`SceneManager`,
+   `PmiScene`, `ThicknessScene`, `ComparisonScene`, `SectionTool`, `MeasureTool`,
+   `MarkupScene`). Rejected alternative: one viewport whose scene is swapped on each switch.
+   Clip planes, lights, the camera, AIS selection and every tool's presentations would have to
+   be torn down and rebuilt on every switch, which is slow on large models and touches every
+   tool. Per-tab viewports make "state stays with the file" true by construction.
+   - The viewports share one `OpenGl_GraphicDriver` (today each viewport creates its own;
+     `OcctViewport` takes an optional driver, created once by `MainWindow`).
+     `Qt::AA_ShareOpenGLContexts` is already set in `main.cpp`.
+   - Tabs that are not current are hidden widgets and do not render.
+3. **One set of docks, rebound on switch.** The docks stay single (they are part of the window
+   layout and `QSettings` state, and tests look them up by `objectName`). Each panel either
+   shows a model the tab owns, or gets its rows back from state the tab stores. Dock
+   visibility and layout are per window, not per tab.
+4. **Background jobs belong to their tab.** A geometry check, clash check, thickness run or
+   comparison started in tab A keeps running when the user switches to B. Its result is stored
+   in A and shown in the panel only while A is current. The one-at-a-time rule for each job type
+   becomes per tab. Closing a tab cancels its jobs (as closing the model does today).
+5. **Imports run one at a time, queued.** Today a second Open cancels the import in progress.
+   With tabs, a second Open (or a drop of several files) queues: each file opens in its own tab
+   in order. Cancel in the progress dialog cancels only the current file. A tab is created only
+   once its import succeeds, so a failed or cancelled import leaves no empty tab.
+6. **Closing.** The × on a tab, middle-click on a tab, and File > Close (`Ctrl+W`) close one
+   tab. New: File > Close All. Closing the current tab makes its neighbor current (the one to
+   the right, else the left). Closing the last tab shows the empty hint, as today. Nothing asks
+   for confirmation: everything a user makes (saved views, materials, part colors, markup) is
+   already written to the per-model store as it changes; measurements and check results are
+   session-only, as today.
+7. **Navigation.** `Ctrl+Tab` / `Ctrl+Shift+Tab` (and `Ctrl+PgDown` / `Ctrl+PgUp`) move between
+   tabs. Tabs can be reordered by dragging. The tab bar is shown whenever at least one file is
+   open (`QTabWidget` with `documentMode`, `tabsClosable`, `movable`, middle elide).
+8. **Window-wide things stay window-wide.** Preferences (background, lighting, antialiasing,
+   units display) apply to every tab's viewport. The window title, the unit in the status bar,
+   the crash report's Model line and the Saved Views menu follow the current tab.
+9. **No limit on tabs**, no session restore at startup (out of scope; see below). Each closed
+   tab calls `core::releaseFreedMemory()`.
+
+## Per-model state: where it moves
+
+A new class in `src/app`, `ModelTab` (a `QWidget`: the tab page that holds the viewport), owns
+everything that today hangs off `MainWindow` for "the" model:
+
+| Today in `MainWindow` | Moves to `ModelTab` |
+|---|---|
+| `_viewport`, `_scene`, `_pmiScene`, `_thicknessScene`, `_comparisonScene`, `_sectionTool`, `_measureTool`, `_markupScene`, `_declutterTimer` | the render objects for this model, created in the constructor, destroyed in the order `~MainWindow` uses today (presentations before the viewer) |
+| `_pmi`, the `AssemblyIndex`, import `stats`, `messages`, elapsed time | the loaded model |
+| `_modelPath`, `_modelData`, `_userViews`, `_materials`, `_partColors`, `_markup` | the per-model store data |
+| `_transparentParts`, `_highlight`, `_explodeLayout`, `_explodeLayoutModel`, `_exploded`, explode distance | view state |
+| `_geometryCheckJob`, `_checkedIndex`, `_clashJob`, `_clashIndex`, `_clashParts`, `_clashOptions`, `_thicknessJob`, `_thicknessMarker`, `_comparisonJob`, `_comparisonPath` + each job's last result | jobs and results |
+| (new) measurements list, their ids and shown flags, current row | Measurements panel state |
+| (new) `AssemblyTreeModel` + `AssemblyFilterProxy`, filter text, expanded rows | tree state |
+| (new) PMI panel visibility/filter, measure mode, sketching on/off | tool state |
+
+`MainWindow` keeps the window: menus and actions, the docks and panels, the tab widget, the
+import queue, recent files, preferences, and `ModelTab* currentTab()`. Methods that act on the
+model (`hideSelected`, `setExploded`, `checkClashesWith`, `addMarkupNote`, ...) act on
+`currentTab()`; the job-finished slots capture the tab they were started for (a
+`QPointer<ModelTab>`), never `currentTab()`.
+
+### Switching tabs: `MainWindow::activateTab(ModelTab*)`
+
+1. Disconnect the panels' signals from the previous tab's tools (one `QMetaObject::Connection`
+   list per tab, or `disconnect(panel, nullptr, previousTab, nullptr)`).
+2. Point the panels at the new tab:
+   - Assembly tree: `_treeView->setModel(tab->treeProxy())`, restore filter text, expansion and
+     selection (the selection comes from the tab's AIS context, as `onViewportSelectionChanged`
+     does now).
+   - Properties: `setModel(tab's index, stats, elapsed)` then `showSelection`.
+   - Import Messages: refill from the tab's stored messages.
+   - Measurements: new `MeasurementsPanel::setState(const State&)` / `state()` (the
+     measurements, ids, shown flags and current row; `State` is what `_measurements`, `_ids`,
+     `_shown` already hold). The tab's `MeasureTool` already holds the witnesses.
+   - PMI: `setModel(tab->pmi())` plus restoring visible ids (`PmiScene` owns visibility).
+   - Section: new `SectionPanel::setTool(render::SectionTool*)` (today the tool is fixed in the
+     constructor), then `refresh()`.
+   - Exploded View: `setDistance`, `setExploded`, `setAvailable` from the tab.
+   - Markup: `setMarkup(tab->markup(), ...)`.
+   - Geometry Check / Clashes / Wall Thickness / Comparison: `setRunning(...)` if the tab's job
+     runs, else `setResult(...)` from the tab's stored result, else `clear()`.
+3. Sync actions to the tab: measure-mode group, Section View, Exploded View, Wall Thickness,
+   Sketch, Show Markup, Perspective, display style, Semantic Labels; then `updateActions()`.
+4. Window title, unit label, crash context, Saved Views menu.
+
+Each panel gets a test that `setState`/`setTool`/`setResult` after `clear()` reproduces what
+was shown.
+
+## Implementation plan
+
+Each phase is one PR, green on CI (`ctest -LE render` on three platforms, `render` under Xvfb).
+
+### Phase 0: spike (half a day, throwaway branch)
+
+Two `OcctViewport`s in a `QTabWidget` sharing one `OpenGl_GraphicDriver`, under Xvfb + Mesa
+llvmpipe and on Windows: both initialize, switching repaints correctly, `renderImage` works on
+the current tab, closing a tab frees its GL resources without breaking the other. If a shared
+driver misbehaves, fall back to one driver per viewport (today's code) and note the extra
+memory. Outcome recorded in this doc before Phase 1.
+
+### Phase 1: extract `ModelTab`, still one model (no behavior change)
+
+- Create `src/app/ModelTab.{h,cpp}`; move the members in the table above and the methods that
+  only touch them (`applyExplode`, `explodeLayout`, `applyPartColors`, `loadModelData`,
+  `saveModelData`, `writeMarkup`, `writeUserViews`, `writeMaterials`, highlight, ...).
+  `MainWindow.cpp` (3,262 lines) shrinks accordingly.
+- `MainWindow` creates exactly one `ModelTab` as the central widget; `openFile` loads into it,
+  `closeModel` clears it. All existing tests pass unchanged.
+- `OcctViewport` constructor gains an optional shared driver.
+
+### Phase 2: panels that can be rebound
+
+- `MeasurementsPanel::state()` / `setState()`.
+- `SectionPanel::setTool()` (and the `SectionModel` constructor path keeps working for tests).
+- `PmiPanel`: restore visibility and filter.
+- Geometry Check / Clashes / Thickness / Comparison: confirm `setResult` from a stored result
+  reproduces the panel (Thickness keeps its limits; Comparison keeps "show unchanged").
+- Per-tab tree model and proxy.
+- Unit tests in `tests/app/test_*_panel.cpp` for each.
+
+### Phase 3: tabs
+
+- Central widget becomes a `QTabWidget` (objectName `modelTabs`) holding `ModelTab`s, with the
+  empty hint shown when it has no tabs.
+- `openFile` → import queue → on success, create a `ModelTab`, add it, `activateTab`.
+  Duplicate path → activate the existing tab.
+- `closeTab(index)` (× / middle-click / `Ctrl+W`), `closeAllTabs()`; `closeModel` becomes
+  "close current tab".
+- `activateTab` as above; `currentChanged` calls it.
+- Preferences fan out to every tab's viewport.
+- `Ctrl+Tab` / `Ctrl+Shift+Tab` shortcuts.
+
+### Phase 4: background jobs per tab
+
+- Job-finished slots bound to the starting tab; results stored on the tab; panels updated only
+  if that tab is current. `updateActions()` reads the current tab's job state.
+- Status-bar messages from a background tab name the file ("Clash check of B.step finished: 3
+  clashes").
+- Closing a tab with running jobs cancels them (the job destructors already cancel and wait).
+
+### Phase 5: polish and docs
+
+- Tab context menu: Close, Close Others, Close Tabs to the Right, Copy Path, Show in Folder.
+- `docs/user-guide.md` (Opening files, new "Working with several files"), `CHANGELOG.md` under
+  `[Unreleased]`, `README.md` feature list, `docs/PLAN.md` milestone entry.
+- Mark this design APPROVED / done.
+
+## Tests
+
+`tests/app/test_main_window.cpp` (label `render`) uses `findChild<OcctViewport*>()`,
+`findChild<MeasureTool*>()` and `findChild<SectionTool*>()`, which become ambiguous with
+several tabs. Add `MainWindow::currentTab()` (and `ModelTab::viewport()`, `measureTool()`,
+`sectionTool()`) and switch those lookups to it. New cases:
+
+- Open A and B: two tabs, B current, title names B.
+- Measure in A, switch to B: Measurements panel empty; back to A: the measurement and its
+  witness are there.
+- Section plane in A only; B has no clip planes; the Section panel follows.
+- Exploded in A, not B; Exploded View panel and action follow.
+- Open A again: still two tabs, A current.
+- Close the current tab: the neighbor becomes current; close the last: empty hint, actions
+  disabled.
+- Start a clash check in A, switch to B before it ends: B's Clashes panel stays empty; A's
+  shows the result when made current.
+- Drop two files: both open, in order.
+- Closing a tab with a running job does not crash (ASan job in CI if available).
+
+## Risks
+
+- **Memory.** Every open tab keeps its model, triangulation and GL buffers. Large assemblies in
+  several tabs can exhaust a 4 GB reference machine (PLAN §2a). Mitigation: measure in Phase 3
+  with the benchmark models in `tools/`; if needed, a later option to release the GL buffers of
+  hidden tabs. No tab limit for now.
+- **Size of the Phase 1 refactor.** It touches most of `MainWindow.cpp`. Keep it mechanical,
+  with no behavior change, so review is a move check.
+- **Signals reaching a closed tab.** Every connection from a tab's objects to `MainWindow`
+  uses the tab as context object, so deleting the tab drops them (the same class of bug
+  `~MainWindow` guards against today).
+- **macOS drawable choice** (TODOS, Viewport) applies to every tab's viewport; still untested
+  on real hardware.
+
+## Out of scope
+
+- Restoring the open tabs at the next start.
+- Side-by-side (split) views of two tabs, or linked cameras.
+- Measuring between two files.
+- Tearing a tab off into its own window.
