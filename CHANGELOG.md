@@ -5,6 +5,11 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-11-30
+
+Windows installer and portable zip, Linux AppImage, and the Windows debug symbols. The macOS DMGs
+are still built but held back until they pass a hands-on test on a real Mac (see `TODOS.md`).
+
 ### Added
 - Measuring with a section view: with Cap on, a click on a cut face measures that face (the
   part's cross-section, reported as "Section face"), and Point to Point snaps to its corners and

@@ -9,7 +9,7 @@ with serious measurement and PMI (Product Manufacturing Information) support.
 
 **Status:** M0–M4 are done; M5 (ship v1.0) is in progress, and v1.0.0 shipped for Windows and
 Linux on 2026-11-15. v1.1.0 (M6) shipped on 2026-11-22, v1.2.0 (M7) and v1.3.0 (M8,
-markup) on 2026-11-23, v1.4.0 (M9, exploded view and crash reports) and v1.5.0 (M10, part colors) on 2026-11-26, see §7a. Open work is in
+markup) on 2026-11-23, v1.4.0 (M9, exploded view and crash reports) v1.5.0 (M10, part colors) on 2026-11-26 and v1.6.0 (M11, measuring with section views) on 2026-11-30, see §7a. Open work is in
 [TODOS.md](../TODOS.md).
 
 ---
@@ -426,7 +426,7 @@ Feedback from users can reorder what is left.
 - ✅ **Part color overrides** (View > Part Color, `C`): a color of the user's on part instances,
   kept with the model's data ([design](designs/part-color-overrides.md)).
 
-### M11: v1.6: 🚧 in progress
+### M11: v1.6: ✅ shipped as v1.6.0 (2026-11-30)
 - ✅ **Measurements that follow section views** (from Deferred): a click on a cut face measures
   the cut face, and the plane handles let measuring clicks through
   ([design](designs/section-aware-measurement.md)).
@@ -476,5 +476,5 @@ items in `TODOS.md` are unchanged.
 2. ✅ M0–M4; M5 mostly done (see §7).
 3. The remaining work (release checks, signing, reference-machine performance, deferred items) is
    tracked in [TODOS.md](../TODOS.md).
-4. M6 (v1.1), M7 (v1.2), M8 (v1.3), M9 (v1.4) and M10 (v1.5) shipped (§7a). Each next feature gets a design before it
+4. M6 (v1.1), M7 (v1.2), M8 (v1.3), M9 (v1.4), M10 (v1.5) and M11 (v1.6) shipped (§7a). Each next feature gets a design before it
    is built.
