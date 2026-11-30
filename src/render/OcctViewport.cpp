@@ -148,7 +148,7 @@ void OcctViewport::configureDefaultSurfaceFormat() {
   QSurfaceFormat::setDefaultFormat(format);
 }
 
-OcctViewport::OcctViewport(QWidget* parent) : QOpenGLWidget(parent) {
+OccHandle<Graphic3d_GraphicDriver> OcctViewport::createGraphicDriver() {
   OccHandle<Aspect_DisplayConnection> display = new Aspect_DisplayConnection();
   OccHandle<OpenGl_GraphicDriver> driver = new OpenGl_GraphicDriver(display, false);
   // Qt swaps buffers and owns the framebuffer; OCCT must render into Qt's FBO.
@@ -156,6 +156,13 @@ OcctViewport::OcctViewport(QWidget* parent) : QOpenGLWidget(parent) {
   driver->ChangeOptions().buffersOpaqueAlpha = true;
   driver->ChangeOptions().useSystemBuffer = false;
   driver->ChangeOptions().contextCompatible = !CoreProfile;
+  return driver;
+}
+
+OcctViewport::OcctViewport(QWidget* parent, const OccHandle<Graphic3d_GraphicDriver>& sharedDriver)
+    : QOpenGLWidget(parent) {
+  const OccHandle<Graphic3d_GraphicDriver> driver =
+      sharedDriver.IsNull() ? createGraphicDriver() : sharedDriver;
 
   _navigationEnd.setSingleShot(true);
   _navigationEnd.setInterval(250);

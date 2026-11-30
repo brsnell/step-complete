@@ -57,5 +57,6 @@ int runMeasureToolTests(int argc, char** argv);
 int runPmiSceneTests(int argc, char** argv);
 int runSectionToolTests(int argc, char** argv);
 int runViewSettingsTests(int argc, char** argv);
+int runMultiViewportTests(int argc, char** argv);
 
 } // namespace sc::test

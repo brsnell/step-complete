@@ -5,6 +5,7 @@
 
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_ViewController.hxx>
+#include <Graphic3d_GraphicDriver.hxx>
 #include <NCollection_Vec2.hxx>
 #include <V3d_TypeOfOrientation.hxx>
 #include <V3d_View.hxx>
@@ -79,7 +80,9 @@ class OcctViewport : public QOpenGLWidget, public AIS_ViewController {
   Q_OBJECT
 
 public:
-  explicit OcctViewport(QWidget* parent = nullptr);
+  // 'driver' lets several viewports (one per open model) share one OpenGL driver; null
+  // creates one for this viewport alone (see createGraphicDriver).
+  explicit OcctViewport(QWidget* parent = nullptr, const OccHandle<Graphic3d_GraphicDriver>& driver = {});
   ~OcctViewport() override;
 
   OcctViewport(const OcctViewport&) = delete;
@@ -87,6 +90,8 @@ public:
 
   // Must be called before the QApplication is constructed.
   static void configureDefaultSurfaceFormat();
+  // An OpenGL driver set up to render into Qt's framebuffer, for the constructor.
+  static OccHandle<Graphic3d_GraphicDriver> createGraphicDriver();
 
   const OccHandle<V3d_Viewer>& viewer() const { return _viewer; }
   const OccHandle<V3d_View>& view() const { return _view; }

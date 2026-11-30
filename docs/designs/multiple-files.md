@@ -114,13 +114,32 @@ was shown.
 
 Each phase is one PR, green on CI (`ctest -LE render` on three platforms, `render` under Xvfb).
 
-### Phase 0: spike (half a day, throwaway branch)
+### Phase 0: spike (done 2026-11-30)
 
-Two `OcctViewport`s in a `QTabWidget` sharing one `OpenGl_GraphicDriver`, under Xvfb + Mesa
-llvmpipe and on Windows: both initialize, switching repaints correctly, `renderImage` works on
-the current tab, closing a tab frees its GL resources without breaking the other. If a shared
-driver misbehaves, fall back to one driver per viewport (today's code) and note the extra
-memory. Outcome recorded in this doc before Phase 1.
+`OcctViewport` now takes an optional shared driver (`OcctViewport::createGraphicDriver()`), and
+`render.viewport_smoke` runs a new test class, `MultiViewportTest`
+(`tests/render/test_multi_viewport.cpp`), with a shared driver and with one driver per
+viewport. Results under Xvfb + Mesa llvmpipe (Qt 6.4.2, OCCT 7.6.3, the `dev` preset):
+
+- **Tabs.** Two viewports in a `QTabWidget`, a red box in one and a green sphere in the other:
+  each initializes when its tab first becomes current, shows only its own part, and is
+  unchanged (< 1 % of pixels) after the other tab was current. Closing a tab leaves the other
+  rendering; a tab opened after a close initializes and renders, and the older tab still works.
+- **Export Image.** `renderImage` works on the current tab and also on a hidden one, so a later
+  "export every tab" is possible.
+- **Moving a viewport to another window** (tear-off) and back: it keeps rendering its own model
+  both ways, and the tab left behind is unaffected. On X11 Qt did not recreate the context
+  (`initializeGL` did not run again); `initializeGL` already handles a second run, which is
+  the path Windows and macOS may take. Not tested there.
+- **Memory.** With these tiny parts, an open viewport costs about 1 MB with a shared driver
+  and 2 MB with its own, once Mesa's caches are warm (the first round costs 60 to 90 MB
+  either way, Mesa and shader warm-up). Closing every tab gives all of it back: over ten
+  rounds of opening and closing six tabs, the memory left after closing falls to 0, so there
+  is no per-tab leak. A real model's mesh, not the viewport, dominates a tab's cost.
+
+**Decision:** share one driver (decision 2 stands). Untested: Windows and macOS (CI does not
+run the render tests there), and a real GPU driver, where each context costs more than with
+llvmpipe; check on the Windows machine with Phase 3.
 
 ### Phase 1: extract `ModelTab`, still one model (no behavior change)
 
@@ -130,7 +149,7 @@ memory. Outcome recorded in this doc before Phase 1.
   `MainWindow.cpp` (3,262 lines) shrinks accordingly.
 - `MainWindow` creates exactly one `ModelTab` as the central widget; `openFile` loads into it,
   `closeModel` clears it. All existing tests pass unchanged.
-- `OcctViewport` constructor gains an optional shared driver.
+- `MainWindow` creates the shared driver (the constructor parameter landed in Phase 0).
 
 ### Phase 2: panels that can be rebound
 
