@@ -2,7 +2,7 @@
 
 State as of 2026-11-16. M0–M4 are done and M5 (ship v1.0) is mostly done; see [docs/PLAN.md](docs/PLAN.md) §7. Packaging, the release workflow, file associations, the open-file cache and the user guide are on `main`. The Windows packages passed a hands-on test on real hardware (2026-11-16). v1.0.0 ships for Windows and Linux only; the release workflow builds the macOS DMGs but does not publish them until the hands-on macOS check below passes.
 
-Update 2026-11-26: v1.1 (M6), v1.2 (M7), v1.3 (M8, markup), v1.4 (M9, exploded view and crash reports) v1.5 (M10, part colors) and v1.6 (M11, measuring with section views) shipped (the v1.2 milestone was drafted as "v2"; it shipped as 1.2 because it only adds to the viewer). See [docs/PLAN.md](docs/PLAN.md) §7a. Every open item under Release and Viewport is blocked on hardware or a cost decision. Each item gets a design in `docs/designs/` before work starts.
+Update 2026-11-26: v1.1 (M6), v1.2 (M7), v1.3 (M8, markup), v1.4 (M9, exploded view and crash reports) v1.5 (M10, part colors) v1.6 (M11, measuring with section views) and v1.7 (M12, several files in tabs) shipped (the v1.2 milestone was drafted as "v2"; it shipped as 1.2 because it only adds to the viewer). See [docs/PLAN.md](docs/PLAN.md) §7a. Every open item under Release and Viewport is blocked on hardware or a cost decision. Each item gets a design in `docs/designs/` before work starts.
 
 ## Release
 
@@ -102,6 +102,13 @@ note would also need to say whether it follows the plane.
 **Priority:** P3
 **Depends on:** Users placing notes on sections.
 
+## v1.7 (M12)
+
+Shipped as v1.7.0 on 2026-11-30 with several files open in tabs
+([design](docs/designs/multiple-files.md)), see `CHANGELOG.md`. Still to check by hand: several
+large models on Windows with a real GPU (memory per tab, switching), and Show in Explorer and
+Show in Finder.
+
 ## Crash reporting follow-ups
 
 ### Debug info for the Linux and macOS packages
@@ -118,7 +125,7 @@ note would also need to say whether it follows the plane.
 
 ## Multiple files (after tabs)
 
-Tabs are built on `feature/multiple-files` ([design](docs/designs/multiple-files.md); not released yet). These
+Tabs shipped in v1.7.0 ([design](docs/designs/multiple-files.md)). These
 build on them; each gets its own design before work starts. The design's "Later" section lists
 what the tabs work must keep possible for each.
 

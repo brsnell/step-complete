@@ -1,6 +1,6 @@
 # Multiple open files (tabs)
 
-Status: APPROVED (2026-11-30); built in Phases 0 to 5 on `feature/multiple-files`
+Status: APPROVED (2026-11-30); built in Phases 0 to 5, shipped in v1.7.0
 
 ## What
 
