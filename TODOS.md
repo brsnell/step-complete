@@ -118,7 +118,7 @@ note would also need to say whether it follows the plane.
 
 ## Multiple files (after tabs)
 
-Tabs are designed in [docs/designs/multiple-files.md](docs/designs/multiple-files.md). These
+Tabs are built on `feature/multiple-files` ([design](docs/designs/multiple-files.md); not released yet). These
 build on them; each gets its own design before work starts. The design's "Later" section lists
 what the tabs work must keep possible for each.
 

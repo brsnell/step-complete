@@ -79,6 +79,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QProcess>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSaveFile>
@@ -157,6 +158,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   _tabs->setElideMode(Qt::ElideMiddle);
   _tabs->tabBar()->setUsesScrollButtons(true);
   _tabs->tabBar()->installEventFilter(this); // middle-click closes a tab
+  _tabs->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(_tabs->tabBar(), &QWidget::customContextMenuRequested, this, &MainWindow::showTabMenu);
   connect(_tabs, &QTabWidget::currentChanged, this,
           [this](int index) { activateTab(qobject_cast<ModelTab*>(_tabs->widget(index))); });
   connect(_tabs, &QTabWidget::tabCloseRequested, this,
@@ -601,6 +604,85 @@ void MainWindow::closeAllTabs() {
   }
   updateActions();
   core::releaseFreedMemory();
+}
+
+void MainWindow::closeOtherTabs(ModelTab* keep) {
+  if (_tabs->indexOf(keep) < 0) {
+    return;
+  }
+  activateTab(keep);
+  for (int i = _tabs->count() - 1; i >= 0; --i) {
+    auto* tab = qobject_cast<ModelTab*>(_tabs->widget(i));
+    if (tab != keep) {
+      deleteTab(tab);
+    }
+  }
+  updateActions();
+  core::releaseFreedMemory();
+}
+
+void MainWindow::closeTabsToTheRightOf(ModelTab* tab) {
+  const int index = _tabs->indexOf(tab);
+  if (index < 0) {
+    return;
+  }
+  if (_tabs->currentIndex() > index) {
+    activateTab(tab); // the current tab is one of those closing
+  }
+  while (_tabs->count() > index + 1) {
+    deleteTab(qobject_cast<ModelTab*>(_tabs->widget(_tabs->count() - 1)));
+  }
+  updateActions();
+  core::releaseFreedMemory();
+}
+
+namespace {
+
+// Shows the file in the system's file manager, selected where the platform allows it.
+void showInFolder(const QString& path) {
+  const QFileInfo file(path);
+#if defined(Q_OS_WIN)
+  if (QProcess::startDetached(
+          QStringLiteral("explorer.exe"),
+          {QStringLiteral("/select,"), QDir::toNativeSeparators(file.absoluteFilePath())})) {
+    return;
+  }
+#elif defined(Q_OS_MACOS)
+  if (QProcess::startDetached(QStringLiteral("/usr/bin/open"),
+                              {QStringLiteral("-R"), file.absoluteFilePath()})) {
+    return;
+  }
+#endif
+  // Linux file managers have no common way to select a file: open its folder.
+  QDesktopServices::openUrl(QUrl::fromLocalFile(file.absolutePath()));
+}
+
+} // namespace
+
+void MainWindow::showTabMenu(const QPoint& pos) {
+  const int index = _tabs->tabBar()->tabAt(pos);
+  auto* tab = qobject_cast<ModelTab*>(_tabs->widget(index));
+  if (tab == nullptr) {
+    return;
+  }
+  QMenu menu(this);
+  menu.addAction(tr("&Close"), this, [this, tab] { closeTab(tab); });
+  menu.addAction(tr("Close &Others"), this, [this, tab] { closeOtherTabs(tab); })
+      ->setEnabled(_tabs->count() > 1);
+  menu.addAction(tr("Close Tabs to the &Right"), this, [this, tab] { closeTabsToTheRightOf(tab); })
+      ->setEnabled(index + 1 < _tabs->count());
+  menu.addSeparator();
+  const QString path = tab->path();
+  menu.addAction(tr("Copy &Path"), this,
+                 [path] { QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(path)); });
+#if defined(Q_OS_MACOS)
+  menu.addAction(tr("Show in &Finder"), this, [path] { showInFolder(path); });
+#elif defined(Q_OS_WIN)
+  menu.addAction(tr("Show in &Explorer"), this, [path] { showInFolder(path); });
+#else
+  menu.addAction(tr("Show in &Folder"), this, [path] { showInFolder(path); });
+#endif
+  menu.exec(_tabs->tabBar()->mapToGlobal(pos));
 }
 
 void MainWindow::deleteTab(ModelTab* tab) {

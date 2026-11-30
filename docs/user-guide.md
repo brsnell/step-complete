@@ -104,13 +104,17 @@ triangles only, with no exact faces, edges or circles, so:
 - **File > Open...** (`Ctrl+O`). The dialog remembers the last folder.
 - **File > Open Recent**. Lists the last 10 files; entries whose file has gone are disabled;
   **Clear Recent Files** empties the list.
-- **Drag and drop** one file onto the window. Only a single local file with a STEP, IGES or mesh extension is
-  accepted.
-- **Command line:** `StepComplete model.step` opens the file as soon as the 3D view is ready.
+- **Drag and drop** files onto the window. Every local file with a STEP, IGES or mesh extension
+  opens; other files are ignored.
+- **Command line:** `StepComplete model.step other.stp` opens the files as soon as the 3D view
+  is ready.
+
+Each file opens in a tab of its own (see [Working with several files](#working-with-several-files)).
+A file that is already open is not opened again: its tab is shown.
 
 While a file loads, a progress dialog shows the stage (reading, building, meshing). Click
-**Cancel** to abort; the previously open model stays in place until the new one has loaded
-successfully. Only one file loads at a time. **File > Close** (`Ctrl+W`) closes the model.
+**Cancel** to abort; no tab is added for a file that was cancelled or could not be read. Only one
+file loads at a time: files asked for meanwhile wait their turn and open one after the other.
 
 When loading finishes the status bar reports the number of part instances, unique parts and the
 load time, and the model is fitted to the window. The file's length unit is shown at the lower
@@ -123,6 +127,41 @@ are collected in the **Import Messages** panel. It is hidden by default; open it
 **Faster re-opening.** STEP Complete keeps a local cache of processed models in your operating
 system's cache folder, so opening the same file again is faster. The cache is safe to delete and
 can be turned off in **File > Preferences** (see Preferences > Cache).
+
+### Working with several files
+
+Open files are listed as tabs across the top of the 3D view, each named after its file; hover
+over a tab for the full path. The tab shown is the file the menus, panels and status bar work
+on, and the window title names it.
+
+- **Switch** by clicking a tab, or with **View > Next File** (`Ctrl+Tab`, `Ctrl+PgDown`) and
+  **View > Previous File** (`Ctrl+Shift+Tab`, `Ctrl+PgUp`), which wrap around. Drag a tab to
+  reorder the tabs.
+- **Close** a file with the **×** on its tab, a middle click on the tab, or **File > Close**
+  (`Ctrl+W`) for the tab shown. The tab to its right is shown next, else the one to its left.
+  **File > Close All** (`Ctrl+Shift+W`) closes every file. Nothing asks for confirmation: saved
+  views, materials, part colors and markup are saved as you make them.
+- **Right-click a tab** for **Close**, **Close Others**, **Close Tabs to the Right**, **Copy Path**
+  and **Show in Folder** (Show in Explorer on Windows, Show in Finder on macOS; on Linux it opens
+  the folder).
+
+**Each file keeps its own state.** Switching tabs shows the other file exactly as you left it:
+the camera, display style, hidden and transparent parts, the selection, the Assembly tree's
+filter and expanded rows, Properties and Import Messages, measurements and their witnesses,
+the measure mode, section planes, the exploded view and its distance, PMI shown and filtered,
+markup and sketching, and the results of Check Geometry, Check Clashes, Wall Thickness and
+Compare With.
+
+**Checks run in the background.** Check Geometry, Check Clashes, Wall Thickness and Compare With
+keep running while you look at another file. Their results appear in the panels when you come
+back to that file's tab; the status bar says when a check of a file not shown has finished,
+naming the file. Closing a file stops its checks.
+
+Preferences, the measurement units and Show Frame Rate apply to every open file. A new file
+starts in the display style chosen last.
+
+Every open file stays in memory, so on a computer with little memory, close files you no longer
+need.
 
 ## 4. Navigating the 3D view
 
@@ -199,7 +238,7 @@ different icons.
   the parts and assemblies whose name or product name contains the text, ignoring case. The
   assemblies on the way to each match stay, expanded to show it, and everything below a matching
   assembly stays too. A selected row that the filter hides is deselected in 3D as well. Clear the
-  box (or open another file) to see the whole tree again.
+  box to see the whole tree again. Each open file keeps its own filter.
 - **Hide, Isolate, Show All, Transparent, Fit Selection** are available from the View menu, their
   keys, and the right-click menu in the tree and the 3D view. **Isolate** hides everything except
   the selection.
@@ -312,7 +351,8 @@ Buttons at the bottom:
 Right-clicking the list opens a menu with **Copy**, **Remove**, **Show in 3D View**, **Show All**,
 **Hide All** and **Clear All**. Right-clicking a row that is not selected acts on that row alone.
 
-Results and their witnesses are cleared when another file is opened or the model is closed.
+Results and their witnesses belong to their file: another file's tab has its own list, and
+closing the file clears them.
 
 ### Geometry check
 
@@ -334,7 +374,7 @@ status bar repeats it. Each row lists the part (with ×N when N instances share 
 problem and the detail. Selecting a row draws the faulty face, edge or vertex in red on top of
 the model; double-clicking zooms to it. A part lists at most 200 problems, but the summary counts
 them all. **Check Again** reruns the check on the current selection. Closing the panel hides the
-highlight; opening another file or closing the model clears the panel.
+highlight; closing the file clears it. Each open file keeps its own results.
 
 ### Clash check
 
@@ -360,7 +400,7 @@ Choosing a row selects both parts and draws the overlap in red (for a gap, the l
 closest points; for touching parts, the contact points). Double-clicking zooms to the pair.
 **Check Again** repeats the last check with the same parts and options, even after choosing a row
 has changed the selection. At most 2,000 rows are listed; the summary counts every clash.
-Opening another file or closing the model clears the panel.
+Each open file keeps its own results; closing the file clears them.
 
 ### Wall thickness
 
@@ -403,8 +443,8 @@ The **Comparison** panel (bottom dock) gives a summary ("Compared with rev-b.ste
 and largest deviation; **Show unchanged** lists the rest too. Choosing a row selects the part
 (a selected colored part shows its bounding box); double-clicking zooms to it, or to a removed
 part's ghost. The **Tolerance** (0.01 mm by default) decides what counts as equal: change it and
-click **Compare Again**. **End Comparison** brings back the normal display; opening another file,
-closing the model, starting a measurement, turning on Wall Thickness or exploding the view ends
+click **Compare Again**. **End Comparison** brings back the normal display; closing the file,
+starting a measurement, turning on Wall Thickness or exploding the view ends
 it too.
 
 Parts pair by their place in the assembly tree; parts that were renamed pair by their shape, then
@@ -505,7 +545,8 @@ assembly's center (a shaft in a housing) stays where it is.
 
 - **Distance:** 0 to 100 %. At 100 % every part is twice as far from its assembly's center as in
   the assembled model. The parts move as you drag; moving the slider also turns the exploded
-  view on, and back to 0 % puts the parts back.
+  view on, and back to 0 % puts the parts back. Each open file has its own distance, starting at
+  50 %.
 - **Collapse** (or unchecking **Exploded View**) puts the parts back.
 
 PMI and markup on a part move with it. PMI defined on an assembly follows the part it applies to;
@@ -648,7 +689,10 @@ On macOS the `Ctrl` of the standard file shortcuts is the Command key.
 | Key | Action |
 |---|---|
 | `Ctrl+O` | Open file |
-| `Ctrl+W` | Close model |
+| `Ctrl+W` | Close the file shown |
+| `Ctrl+Shift+W` | Close all files |
+| `Ctrl+Tab`, `Ctrl+PgDown` | Next file (tab) |
+| `Ctrl+Shift+Tab`, `Ctrl+PgUp` | Previous file (tab) |
 | `Ctrl+Shift+E` | Export image |
 | `Ctrl+Shift+V` | Save the current view (View > Saved Views) |
 | `Ctrl+Shift+N` | Add a note (Markup menu) |
@@ -678,7 +722,9 @@ On macOS the `Ctrl` of the standard file shortcuts is the Command key.
 | `Delete` | Remove the selected measurements (in the Measurements panel; also `Backspace` on macOS) or notes and sketches (in the Markup panel) |
 
 Mouse: left drag orbit; middle drag or Shift + left drag pan; wheel or Ctrl + left drag zoom;
-left click select; Shift + click add to selection; right click context menu.
+left click select; Shift + click add to selection; right click context menu. On a file's tab:
+middle click closes it; right click for Close Others, Close Tabs to the Right, Copy Path and
+Show in Folder.
 
 Menu items without shortcuts: Open Recent, Export Geometry, Export Parts List, Manage Saved Views, Set Material,
 Clear Material, Check Geometry, Check Clashes, Wall Thickness, Compare With, Show Markup, Export Markup,

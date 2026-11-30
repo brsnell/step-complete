@@ -1,6 +1,6 @@
 # Multiple open files (tabs)
 
-Status: APPROVED (2026-11-30)
+Status: APPROVED (2026-11-30); built in Phases 0 to 5 on `feature/multiple-files`
 
 ## What
 
@@ -250,12 +250,19 @@ ctest pass unchanged, and the app opens and shows the NIST CTC 01 model with its
   other file at once, and checks that they finish into the first file's tab only, are announced
   with its name, and come back with their rows when its tab is shown again.
 
-### Phase 5: polish and docs
+### Phase 5: polish and docs (done 2026-11-30)
 
-- Tab context menu: Close, Close Others, Close Tabs to the Right, Copy Path, Show in Folder.
-- `docs/user-guide.md` (Opening files, new "Working with several files"), `CHANGELOG.md` under
-  `[Unreleased]`, `README.md` feature list, `docs/PLAN.md` milestone entry.
-- Mark this design APPROVED / done.
+- **Tab menu** (right click on a tab, `MainWindow::showTabMenu`): Close, Close Others
+  (`closeOtherTabs`), Close Tabs to the Right (`closeTabsToTheRightOf`), Copy Path, and Show in
+  Folder: Explorer with the file selected on Windows, Finder (`open -R`) on macOS, the folder in
+  the file manager on Linux, which has no common way to select a file. Each acts on the tab
+  clicked, which need not be the current one. Test: `tabMenuClosesOthersAndCopiesThePath`.
+- **Docs:** `docs/user-guide.md` (Opening files, a new "Working with several files", the panels
+  that used to clear on opening another file, the explode distance, the shortcut table),
+  `CHANGELOG.md` under `[Unreleased]`, the README's controls, `docs/PLAN.md` (M12), and a note
+  in the exploded-view design that the distance is now per file.
+- **Still to do by hand:** open several large files on the Windows machine with a real GPU
+  (memory per tab, switching speed), and Show in Explorer / Show in Finder on those systems.
 
 ## Tests
 

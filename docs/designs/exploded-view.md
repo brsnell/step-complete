@@ -36,7 +36,8 @@ and keeps the tools that measure or compute the assembled geometry out of the ex
    housing). For a flat assembly this is the usual radial explode.
 2. **Distance.** The slider runs from 0 to 100 %: `f = percent / 100`, so at 100 % every part is
    twice as far from its assembly's center as in the assembled model. It starts at 50 %, and
-   keeps the last value while the app runs. 0 % is the assembled model, so it collapses; moving
+   keeps the last value while the app runs. (Since several files open in tabs, each
+   file keeps its own distance, starting at 50 %: see [multiple-files.md](multiple-files.md).) 0 % is the assembled model, so it collapses; moving
    the slider up from there explodes, and exploding from the menu at 0 % starts at 50 %.
 3. **Moving the parts.** Each part instance's presentation (the connected instance, or its
    detached presentation) gets the local transformation `translation(offset) * placement` in

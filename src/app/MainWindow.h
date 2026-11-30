@@ -203,8 +203,11 @@ private:
   QString crashModelContext(const ModelTab* tab) const;
   void closeTab(ModelTab* tab); // a current tab hands over to its neighbor first
   void closeAllTabs();
-  void deleteTab(ModelTab* tab);  // disconnects, removes and deletes; never the current tab
-  void showNeighborTab(int step); // +1 next, -1 previous, wrapping around
+  void closeOtherTabs(ModelTab* keep);
+  void closeTabsToTheRightOf(ModelTab* tab);
+  void showTabMenu(const QPoint& pos); // on the tab bar: close, copy the path, show in folder
+  void deleteTab(ModelTab* tab);       // disconnects, removes and deletes; never the current tab
+  void showNeighborTab(int step);      // +1 next, -1 previous, wrapping around
   void openNextQueuedFile();
   // Shows the tab's assembly tree in the Assembly dock (a no-op if it already does).
   void showTreeOf(ModelTab* tab);

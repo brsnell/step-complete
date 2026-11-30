@@ -39,6 +39,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QDockWidget>
 #include <QFile>
@@ -967,6 +969,49 @@ private Q_SLOTS:
     QVERIFY(_window->isThicknessShown());
   }
 
+  // The tab menu (right click on a tab): Close Others, Close Tabs to the Right and Copy Path act
+  // on the tab clicked, not the current one.
+  void tabMenuClosesOthersAndCopiesThePath() {
+    auto* tabs = _window->findChild<QTabWidget*>(QStringLiteral("modelTabs"));
+    QVERIFY(tabs != nullptr);
+    openFixture();
+    openModel(_igesPath);
+    openModel(_stlPath);
+    QCOMPARE(tabs->count(), 3);
+
+    // The menu of the middle tab: every item, Close Tabs to the Right enabled.
+    QStringList items;
+    QVERIFY(chooseFromTabMenu(tabs, 1, QString(), &items));
+    QCOMPARE(items.size(), 5);
+    QVERIFY(items.contains(QStringLiteral("Close Tabs to the &Right")));
+
+    // Copy Path copies the clicked tab's file, wherever the current tab is.
+    QVERIFY(chooseFromTabMenu(tabs, 1, QStringLiteral("Copy &Path")));
+    QCOMPARE(QApplication::clipboard()->text(),
+             QDir::toNativeSeparators(QFileInfo(_igesPath).absoluteFilePath()));
+    QCOMPARE(tabs->currentIndex(), 2);
+
+    // Close Tabs to the Right of the first tab: the current (last) one goes, the first is shown.
+    QVERIFY(chooseFromTabMenu(tabs, 0, QStringLiteral("Close Tabs to the &Right")));
+    QCOMPARE(tabs->count(), 1);
+    QCOMPARE(QFileInfo(_window->currentTab()->path()).fileName(), QFileInfo(_path).fileName());
+
+    // Close Others keeps only the tab clicked.
+    openModel(_igesPath);
+    openModel(_stlPath);
+    QVERIFY(chooseFromTabMenu(tabs, 1, QStringLiteral("Close &Others")));
+    QCOMPARE(tabs->count(), 1);
+    QCOMPARE(QFileInfo(_window->currentTab()->path()).fileName(), QFileInfo(_igesPath).fileName());
+
+    // With one tab, only Close and the path items are enabled; Close empties the window.
+    QStringList enabled;
+    QVERIFY(chooseFromTabMenu(tabs, 0, QString(), nullptr, &enabled));
+    QVERIFY(!enabled.contains(QStringLiteral("Close &Others")));
+    QVERIFY(!enabled.contains(QStringLiteral("Close Tabs to the &Right")));
+    QVERIFY(chooseFromTabMenu(tabs, 0, QStringLiteral("&Close")));
+    QCOMPARE(tabs->count(), 0);
+  }
+
   // Opening, queuing and closing tabs (docs/designs/multiple-files.md).
   void tabsOpenInTurnAndCloseToTheirNeighbor() {
     auto* tabs = _window->findChild<QTabWidget*>(QStringLiteral("modelTabs"));
@@ -1645,6 +1690,49 @@ private Q_SLOTS:
 private:
   // The current tab's measure tool: each open file has its own.
   MeasureTool* tool() const { return _window->currentTab()->measureTool(); }
+
+  // Opens the menu of the tab at 'index' and chooses the item 'text' (none: closes the menu),
+  // listing its items and the enabled ones. False when no menu or item was found.
+  bool chooseFromTabMenu(QTabWidget* tabs, int index, const QString& text, QStringList* items = nullptr,
+                         QStringList* enabled = nullptr) {
+    bool found = false;
+    QTimer chooser;
+    chooser.setInterval(10);
+    connect(&chooser, &QTimer::timeout, this, [&] {
+      auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+      if (menu == nullptr) {
+        return;
+      }
+      chooser.stop();
+      QAction* chosen = nullptr;
+      for (QAction* action : menu->actions()) {
+        if (action->isSeparator()) {
+          continue;
+        }
+        if (items != nullptr) {
+          items->append(action->text());
+        }
+        if (enabled != nullptr && action->isEnabled()) {
+          enabled->append(action->text());
+        }
+        if (action->text() == text) {
+          chosen = action;
+        }
+      }
+      found = text.isEmpty() || chosen != nullptr;
+      menu->close();
+      if (chosen != nullptr) {
+        chosen->trigger();
+      }
+    });
+    chooser.start();
+    QTabBar* bar = tabs->tabBar();
+    const QPoint pos = bar->tabRect(index).center();
+    QContextMenuEvent event(QContextMenuEvent::Mouse, pos, bar->mapToGlobal(pos));
+    QApplication::sendEvent(bar, &event); // returns once the menu has closed
+    chooser.stop();
+    return found;
+  }
 
   // Opens the fixture in a tab of its own, or shows its tab if it is open already.
   void openFixture() { openModel(_path); }

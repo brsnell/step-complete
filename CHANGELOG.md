@@ -5,6 +5,24 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
 
 ## [Unreleased]
 
+### Added
+- Several files open at once, one tab each across the top of the 3D view
+  ([design](docs/designs/multiple-files.md)). Opening a file adds a tab (opening one already
+  open shows its tab); close one with the tab's ×, a middle click or File > Close (`Ctrl+W`),
+  or all with File > Close All (`Ctrl+Shift+W`); switch with View > Next File and Previous File
+  (`Ctrl+Tab`, `Ctrl+Shift+Tab`). A tab's right-click menu has Close Others, Close Tabs to the
+  Right, Copy Path and Show in Folder.
+- Each file keeps its own measurements, section planes, exploded view and distance, PMI view,
+  Assembly tree filter and selection, markup, camera and display style, and the results of
+  Check Geometry, Check Clashes, Wall Thickness and Compare With. Those checks keep running in
+  the background while another file is shown.
+- Dropping several files, or naming several on the command line, opens them all, one after the
+  other.
+
+### Changed
+- Opening a file no longer closes the one open: it opens in a new tab. A file asked for while
+  another loads waits its turn instead of cancelling that import.
+
 ## [1.6.0] - 2026-11-30
 
 Windows installer and portable zip, Linux AppImage, and the Windows debug symbols. The macOS DMGs

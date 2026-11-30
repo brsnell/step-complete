@@ -431,6 +431,14 @@ Feedback from users can reorder what is left.
   the cut face, and the plane handles let measuring clicks through
   ([design](designs/section-aware-measurement.md)).
 
+### M12: v1.7: 🚧 on `feature/multiple-files`
+- ✅ **Several open files in tabs**, each keeping its own measurements, sections, exploded view,
+  PMI, markup and check results; checks run in the background of their tab
+  ([design](designs/multiple-files.md)). Hands-on check on Windows with a real GPU pending.
+- Next, each with its own design (`TODOS.md`, Multiple files): side-by-side views, measuring
+  between two files, tearing a tab off into its own window, and building a new model from
+  instances of open models.
+
 ### Candidates, not scheduled
 Seen in other viewers. Waiting on user demand: 3D mouse (3Dconnexion) support. The other deferred
 items in `TODOS.md` are unchanged.
