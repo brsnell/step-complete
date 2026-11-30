@@ -166,15 +166,31 @@ Still in `MainWindow`, moved later: the background jobs and their results (Phase
 panels' contents (Phase 2). No behavior change; the 29 `app.main_window` tests and the rest of
 ctest pass unchanged, and the app opens and shows the NIST CTC 01 model with its PMI as before.
 
-### Phase 2: panels that can be rebound
+### Phase 2: panels that can be rebound (done 2026-11-30)
 
-- `MeasurementsPanel::state()` / `setState()`.
-- `SectionPanel::setTool()` (and the `SectionModel` constructor path keeps working for tests).
-- `PmiPanel`: restore visibility and filter.
-- Geometry Check / Clashes / Thickness / Comparison: confirm `setResult` from a stored result
-  reproduces the panel (Thickness keeps its limits; Comparison keeps "show unchanged").
-- Per-tab tree model and proxy.
-- Unit tests in `tests/app/test_*_panel.cpp` for each.
+- **Measurements:** `MeasurementsPanel::State` with `state()` / `setState()`: the results, their
+  ids and checkboxes, the next id (so a tab's witnesses never share an id), the current row,
+  the expanded rows and the hint. `setState` emits `currentChanged` and `displayChanged` once.
+- **Section:** `SectionPanel::setModel(SectionModel*)` and `setTool(render::SectionTool*)`
+  (the panel owns the adapter `setTool` makes). The panel re-reads the planes, stops hearing
+  from the previous model, and emits nothing.
+- **PMI:** `PmiPanel::Filter` with `filter()` / `setFilter()`: the filter text and kind.
+  Visibility and selection need no new state: each tab's `PmiScene` keeps them
+  (`visibleIds()`, `highlighted()`), and the panel's `setVisible` / `selectPmi` show them.
+- **Assembly tree:** each `ModelTab` owns its `AssemblyTreeModel` and `AssemblyFilterProxy`.
+  `MainWindow::showTreeOf(ModelTab*)` puts a tab's tree in the dock and reconnects the new
+  selection model. Expansion and the filter text are saved and restored in Phase 3.
+- **Properties, Import Messages, unit:** each `ModelTab` keeps an `ImportSummary` (stats, load
+  time, message lines, file unit); `MainWindow::showImportSummaryOf(ModelTab*)` shows it.
+- **Geometry Check, Clashes, Wall Thickness, Comparison, Exploded View, Markup:** their existing
+  calls already restore them (`setResult` / `setRunning` / `clear`, `setCurrentIndex`,
+  `ThicknessPanel::setLimits`, `ExplodePanel::setDistance` / `setExploded` / `setAvailable`,
+  `MarkupPanel::setMarkup`); the results to restore move onto the tab in Phase 4. Two things to
+  decide then: "Show unchanged" in the Comparison panel and the explode distance, today one
+  value for the app (exploded-view design, decision 2), become per tab so that a tab coming
+  back shows the distance its parts are at.
+- Tests: `stateRoundTripsThroughAnotherModel` (Measurements), `setModelFollowsAnotherModel`
+  (Section), `filterSurvivesAnotherModel` (PMI).
 
 ### Phase 3: tabs
 

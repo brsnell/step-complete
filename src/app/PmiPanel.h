@@ -3,6 +3,7 @@
 #include "app/PmiTreeModel.h"
 #include "core/PmiModel.h"
 
+#include <QString>
 #include <QWidget>
 
 #include <memory>
@@ -40,6 +41,15 @@ public:
   std::vector<core::PmiId> visibleIds() const;
 
   const PmiTreeModel* treeModel() const { return _model; }
+
+  // The filter box and kind filter, kept per model while another one is shown
+  // (docs/designs/multiple-files.md). Visibility and selection live in the model's PmiScene.
+  struct Filter {
+    QString text;
+    int kind = -1; // a PmiTreeModel group, or -1 for all kinds
+  };
+  Filter filter() const;
+  void setFilter(const Filter& filter);
 
 Q_SIGNALS:
   // The selection changed by user action; ids of the selected PMI rows (groups and saved views excluded).

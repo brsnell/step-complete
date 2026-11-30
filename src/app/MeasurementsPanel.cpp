@@ -132,19 +132,28 @@ void MeasurementsPanel::setHint(const QString& text) {
 }
 
 void MeasurementsPanel::addMeasurement(const core::Measurement& measurement) {
-  const int id = _nextId++;
-  const bool showable = hasWitness(measurement);
   _measurements.push_back(measurement);
-  _ids.push_back(id);
-  _shown.push_back(showable);
+  _ids.push_back(_nextId++);
+  _shown.push_back(hasWitness(measurement));
+  QTreeWidgetItem* item = createItem(static_cast<int>(_measurements.size()) - 1);
+  _tree->addTopLevelItem(item);
+  // Older results keep whatever the user expanded, so several can be compared.
+  item->setExpanded(true);
+  _tree->setCurrentItem(item); // emits currentChanged and displayChanged
+  _tree->scrollToItem(item);
+  updateButtons();
+}
 
+QTreeWidgetItem* MeasurementsPanel::createItem(int index) const {
+  const core::Measurement& measurement = _measurements[static_cast<size_t>(index)];
+  const int id = _ids[static_cast<size_t>(index)];
   // Built before it joins the tree, so setting its check state emits nothing.
   auto* item = new QTreeWidgetItem({QString::fromUtf8(core::toString(measurement.mode)),
                                     qs(measurement.ok ? measurement.headline : measurement.error)});
   item->setData(0, IdRole, id);
   item->setToolTip(1, item->text(1));
-  if (showable) {
-    item->setCheckState(0, Qt::Checked);
+  if (hasWitness(measurement)) {
+    item->setCheckState(0, _shown[static_cast<size_t>(index)] ? Qt::Checked : Qt::Unchecked);
     item->setToolTip(0, tr("Show in the 3D view"));
   } else {
     item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
@@ -164,12 +173,56 @@ void MeasurementsPanel::addMeasurement(const core::Measurement& measurement) {
     child->setData(0, IdRole, id);
     child->setToolTip(1, child->text(1));
   }
-  _tree->addTopLevelItem(item);
-  // Older results keep whatever the user expanded, so several can be compared.
-  item->setExpanded(true);
-  _tree->setCurrentItem(item); // emits currentChanged and displayChanged
-  _tree->scrollToItem(item);
+  return item;
+}
+
+MeasurementsPanel::State MeasurementsPanel::state() const {
+  State state;
+  state.measurements = _measurements;
+  state.ids = _ids;
+  state.shown = _shown;
+  state.nextId = _nextId;
+  state.currentId = idAt(currentIndex());
+  for (int i = 0; i < _tree->topLevelItemCount(); ++i) {
+    if (_tree->topLevelItem(i)->isExpanded()) {
+      state.expandedIds.push_back(_ids[static_cast<size_t>(i)]);
+    }
+  }
+  state.hint = _hint->text();
+  return state;
+}
+
+void MeasurementsPanel::setState(const State& state) {
+  const size_t count = state.measurements.size();
+  if (state.ids.size() != count || state.shown.size() != count) {
+    return; // not a state this panel made
+  }
+  _updating = true;
+  _tree->clear();
+  _measurements = state.measurements;
+  _ids = state.ids;
+  _shown = state.shown;
+  _nextId = state.nextId;
+  QTreeWidgetItem* current = nullptr;
+  for (int i = 0; i < static_cast<int>(count); ++i) {
+    QTreeWidgetItem* item = createItem(i);
+    _tree->addTopLevelItem(item);
+    const int id = _ids[static_cast<size_t>(i)];
+    item->setExpanded(std::find(state.expandedIds.begin(), state.expandedIds.end(), id) !=
+                      state.expandedIds.end());
+    if (id == state.currentId) {
+      current = item;
+    }
+  }
+  if (current != nullptr) {
+    _tree->setCurrentItem(current);
+    _tree->scrollToItem(current);
+  }
+  _updating = false;
+  _hint->setText(state.hint);
   updateButtons();
+  Q_EMIT currentChanged(currentIndex());
+  Q_EMIT displayChanged();
 }
 
 void MeasurementsPanel::clear() {

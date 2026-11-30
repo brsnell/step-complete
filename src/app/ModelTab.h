@@ -7,6 +7,7 @@
 #include "core/Measurement.h"
 #include "core/OccHandle.h"
 #include "core/PmiModel.h"
+#include "core/StepImporter.h"
 
 #include <Graphic3d_GraphicDriver.hxx>
 #include <TopoDS_Shape.hxx>
@@ -14,12 +15,14 @@
 #include <QColor>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <QWidget>
 
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 class QTimer;
@@ -36,6 +39,9 @@ class ThicknessScene;
 } // namespace sc::render
 
 namespace sc::app {
+
+class AssemblyFilterProxy;
+class AssemblyTreeModel;
 
 // Which panel draws the red check highlight: the Geometry Check and Clashes panels share it,
 // and each clears only its own.
@@ -71,6 +77,21 @@ public:
 
   // The shown model, or null.
   const std::shared_ptr<const core::AssemblyIndex>& model() const;
+
+  // --- What the docks show for this model ---------------------------------------------
+  // The Assembly tree's model and filter proxy (the tree view is the window's).
+  AssemblyTreeModel* treeModel() const { return _treeModel; }
+  AssemblyFilterProxy* treeProxy() const { return _treeProxy; }
+
+  // What the import said, for the Properties panel, Import Messages and the status bar.
+  struct ImportSummary {
+    core::ImportStats stats;
+    double elapsedSeconds = 0.0;
+    QStringList messages; // one line each, as Import Messages lists them
+    QString unit;         // the file's length unit, for the status bar; empty if unknown
+  };
+  const ImportSummary& importSummary() const { return _importSummary; }
+  void setImportSummary(ImportSummary summary) { _importSummary = std::move(summary); }
 
   // --- PMI ----------------------------------------------------------------------------
   const std::shared_ptr<const core::PmiModel>& pmi() const { return _pmi; }
@@ -140,6 +161,10 @@ private:
   render::MeasureTool* _measureTool = nullptr;
   render::MarkupScene* _markupScene = nullptr;
   QTimer* _declutterTimer = nullptr;
+
+  AssemblyTreeModel* _treeModel = nullptr;
+  AssemblyFilterProxy* _treeProxy = nullptr;
+  ImportSummary _importSummary;
 
   std::shared_ptr<const core::PmiModel> _pmi;
 

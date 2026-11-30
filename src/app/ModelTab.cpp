@@ -1,5 +1,7 @@
 #include "app/ModelTab.h"
 
+#include "app/AssemblyFilterProxy.h"
+#include "app/AssemblyTreeModel.h"
 #include "app/MarkupJson.h"
 #include "render/ComparisonScene.h"
 #include "render/MarkupScene.h"
@@ -40,6 +42,10 @@ ModelTab::ModelTab(const OccHandle<Graphic3d_GraphicDriver>& driver, QWidget* pa
   connect(_sectionTool, &render::SectionTool::planeChanged, _measureTool,
           &render::MeasureTool::dropSectionFacePicks);
   connect(_viewport, &render::OcctViewport::selectionChanged, this, &ModelTab::viewportSelectionChanged);
+
+  _treeModel = new AssemblyTreeModel(this);
+  _treeProxy = new AssemblyFilterProxy(this);
+  _treeProxy->setSourceModel(_treeModel);
 }
 
 ModelTab::~ModelTab() {

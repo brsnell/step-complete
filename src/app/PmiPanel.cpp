@@ -6,6 +6,7 @@
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
+#include <QSignalBlocker>
 #include <QSortFilterProxyModel>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -135,6 +136,21 @@ void PmiPanel::setModel(std::shared_ptr<const core::PmiModel> model) {
 
 void PmiPanel::clear() {
   setModel(nullptr);
+}
+
+PmiPanel::Filter PmiPanel::filter() const {
+  return Filter{_search->text(), _kind->currentData().toInt()};
+}
+
+void PmiPanel::setFilter(const Filter& filter) {
+  const int kindIndex = _kind->findData(filter.kind);
+  {
+    const QSignalBlocker blockSearch(_search);
+    const QSignalBlocker blockKind(_kind);
+    _search->setText(filter.text);
+    _kind->setCurrentIndex(kindIndex >= 0 ? kindIndex : 0);
+  }
+  applyFilter();
 }
 
 void PmiPanel::applyFilter() {

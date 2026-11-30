@@ -166,6 +166,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 void MainWindow::connectTab(ModelTab* tab) {
   connect(tab->measureTool(), &render::MeasureTool::measured, this, &MainWindow::onMeasured);
   connect(tab->measureTool(), &render::MeasureTool::pickProgress, this, &MainWindow::onPickProgress);
+  connect(tab->treeModel(), &AssemblyTreeModel::visibilityRequested, this, &MainWindow::setNodeVisible);
   connect(tab->viewport(), &render::OcctViewport::glInitialized, this, &MainWindow::onGlInitialized);
   connect(tab, &ModelTab::viewportSelectionChanged, this, &MainWindow::onViewportSelectionChanged);
   // After the connection above: the window ignores a note pick's face selection first.
@@ -237,6 +238,30 @@ void MainWindow::connectTab(ModelTab* tab) {
           [this](const core::MarkupStroke& stroke) { addMarkupStroke(stroke); });
 }
 
+void MainWindow::showTreeOf(ModelTab* tab) {
+  if (_treeView->model() == tab->treeProxy()) {
+    return;
+  }
+  // A new model gets a new selection model; the old one is no longer used.
+  QItemSelectionModel* previous = _treeView->selectionModel();
+  _treeView->setModel(tab->treeProxy());
+  delete previous;
+  connect(_treeView->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+          &MainWindow::onTreeSelectionChanged);
+}
+
+void MainWindow::showImportSummaryOf(ModelTab* tab) {
+  const ModelTab::ImportSummary& summary = tab->importSummary();
+  if (tab->model()) {
+    _properties->setModel(tab->model(), summary.stats, summary.elapsedSeconds);
+  } else {
+    _properties->clear();
+  }
+  _messages->clear();
+  _messages->addItems(summary.messages);
+  _unitStatus->setText(summary.unit.isEmpty() ? QString() : tr("File unit: %1").arg(summary.unit));
+}
+
 MainWindow::~MainWindow() {
   delete _import;           // cancels and waits for a running import
   delete _geometryCheckJob; // likewise for a running geometry check
@@ -269,9 +294,6 @@ MainWindow::~MainWindow() {
 // ---------------------------------------------------------------------------------
 
 void MainWindow::createDocks() {
-  _treeModel = new AssemblyTreeModel(this);
-  _treeProxy = new AssemblyFilterProxy(this);
-  _treeProxy->setSourceModel(_treeModel);
   _treeFilter = new QLineEdit(this);
   _treeFilter->setObjectName(QStringLiteral("assemblyFilterEdit"));
   _treeFilter->setPlaceholderText(tr("Filter parts\xE2\x80\xA6"));
@@ -279,16 +301,13 @@ void MainWindow::createDocks() {
   connect(_treeFilter, &QLineEdit::textChanged, this, &MainWindow::applyTreeFilter);
   _treeView = new QTreeView(this);
   _treeView->setObjectName(QStringLiteral("assemblyTreeView"));
-  _treeView->setModel(_treeProxy);
   _treeView->setHeaderHidden(true);
   _treeView->setSelectionMode(QAbstractItemView::ExtendedSelection);
   _treeView->setUniformRowHeights(true); // fast scrolling in large assemblies
   _treeView->setContextMenuPolicy(Qt::CustomContextMenu);
   connect(_treeView, &QWidget::customContextMenuRequested, this,
           [this](const QPoint& pos) { showContextMenu(_treeView->viewport(), pos); });
-  connect(_treeView->selectionModel(), &QItemSelectionModel::selectionChanged, this,
-          &MainWindow::onTreeSelectionChanged);
-  connect(_treeModel, &AssemblyTreeModel::visibilityRequested, this, &MainWindow::setNodeVisible);
+  showTreeOf(_tab);
 
   auto* treeDock = new QDockWidget(tr("Assembly"), this);
   treeDock->setObjectName(QStringLiteral("AssemblyDock"));
@@ -1646,11 +1665,11 @@ void MainWindow::onImportFinished() {
     }
     render::SceneManager* scene = _tab->scene();
     _treeFilter->clear();
-    _treeModel->setModel(index, [scene](core::NodeId id) { return scene->isVisible(id); });
+    _tab->treeModel()->setModel(index, [scene](core::NodeId id) { return scene->isVisible(id); });
     _treeView->expandToDepth(0);
-    _properties->setModel(index, result.stats, job->elapsedSeconds());
-
-    _messages->clear();
+    ModelTab::ImportSummary imported;
+    imported.stats = result.stats;
+    imported.elapsedSeconds = job->elapsedSeconds();
     int problems = 0;
     for (const core::ImportMessage& message : result.messages) {
       QString text =
@@ -1658,16 +1677,16 @@ void MainWindow::onImportFinished() {
       if (message.count > 1) {
         text += tr(" (%1 times)").arg(message.count);
       }
-      _messages->addItem(text);
+      imported.messages.append(text);
       problems += message.severity != core::ImportMessage::Severity::Info ? message.count : 0;
     }
-
     const auto& document = index->document();
-    QString unit = QString::fromStdString(document->fileUnitName());
+    imported.unit = QString::fromStdString(document->fileUnitName());
     if (document->fileUnit()) {
-      unit = QString::fromUtf8(core::symbol(*document->fileUnit()).data());
+      imported.unit = QString::fromUtf8(core::symbol(*document->fileUnit()).data());
     }
-    _unitStatus->setText(unit.isEmpty() ? QString() : tr("File unit: %1").arg(unit));
+    _tab->setImportSummary(std::move(imported));
+    showImportSummaryOf(_tab);
 
     _emptyHint->hide();
     setWindowTitle(QStringLiteral("%1 — %2").arg(fileName, QString::fromUtf8(core::AppName)));
@@ -1727,7 +1746,8 @@ void MainWindow::closeModel() {
   _tab->setPmi(nullptr);
   _tab->scene()->setModel(nullptr);
   _treeFilter->clear();
-  _treeModel->setModel(nullptr, {});
+  _tab->treeModel()->setModel(nullptr, {});
+  _tab->setImportSummary({});
   _properties->clear();
   _messages->clear();
   _tab->transparentParts().clear();
@@ -1794,7 +1814,7 @@ void MainWindow::dropEvent(QDropEvent* event) {
 std::vector<core::NodeId> MainWindow::selectedNodes() const {
   std::vector<core::NodeId> nodes;
   for (const QModelIndex& index : _treeView->selectionModel()->selectedRows()) {
-    const core::NodeId id = _treeModel->nodeId(_treeProxy->mapToSource(index));
+    const core::NodeId id = _tab->treeModel()->nodeId(_tab->treeProxy()->mapToSource(index));
     if (id != core::NoNode) {
       nodes.push_back(id);
     }
@@ -1823,8 +1843,8 @@ void MainWindow::onTreeSelectionChanged() {
 }
 
 void MainWindow::applyTreeFilter() {
-  _treeProxy->setFilterText(_treeFilter->text());
-  if (_treeProxy->filtering()) {
+  _tab->treeProxy()->setFilterText(_treeFilter->text());
+  if (_tab->treeProxy()->filtering()) {
     expandToMatches({});
     return;
   }
@@ -1846,11 +1866,11 @@ void MainWindow::focusTreeFilter() {
 
 bool MainWindow::expandToMatches(const QModelIndex& parent) {
   bool found = false;
-  for (int row = 0; row < _treeProxy->rowCount(parent); ++row) {
-    const QModelIndex index = _treeProxy->index(row, 0, parent);
+  for (int row = 0; row < _tab->treeProxy()->rowCount(parent); ++row) {
+    const QModelIndex index = _tab->treeProxy()->index(row, 0, parent);
     const bool matchBelow = expandToMatches(index);
     _treeView->setExpanded(index, matchBelow);
-    found = found || matchBelow || _treeProxy->matches(_treeProxy->mapToSource(index));
+    found = found || matchBelow || _tab->treeProxy()->matches(_tab->treeProxy()->mapToSource(index));
   }
   return found;
 }
@@ -1865,7 +1885,7 @@ void MainWindow::onViewportSelectionChanged() {
   QModelIndex first;
   for (const core::NodeId part : _tab->scene()->selectedParts()) {
     // A part the filter hides stays selected in 3D but has no row to select.
-    const QModelIndex index = _treeProxy->mapFromSource(_treeModel->indexOf(part));
+    const QModelIndex index = _tab->treeProxy()->mapFromSource(_tab->treeModel()->indexOf(part));
     if (index.isValid()) {
       selection.select(index, index);
       if (!first.isValid()) {
@@ -1904,7 +1924,7 @@ void MainWindow::onViewportSelectionChanged() {
 // ---------------------------------------------------------------------------------
 
 void MainWindow::afterVisibilityChange() {
-  _treeModel->refreshVisibility();
+  _tab->treeModel()->refreshVisibility();
   _tab->markupScene()->updateVisibility(); // markup is hidden with its part
   _tab->viewport()->invalidateScene();
   updateActions();

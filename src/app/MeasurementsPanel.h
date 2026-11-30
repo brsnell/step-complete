@@ -2,6 +2,7 @@
 
 #include "core/Measurement.h"
 
+#include <QString>
 #include <QWidget>
 
 #include <vector>
@@ -28,6 +29,22 @@ public:
 
   void addMeasurement(const core::Measurement& measurement);
   void clear();
+
+  // Everything the panel shows for one model, to put back when that model is shown again
+  // (docs/designs/multiple-files.md): the results with their ids and checkboxes, the current
+  // result, the expanded rows and the hint.
+  struct State {
+    std::vector<core::Measurement> measurements;
+    std::vector<int> ids;
+    std::vector<bool> shown;
+    int nextId = 1;
+    int currentId = -1;           // -1: none
+    std::vector<int> expandedIds; // results whose details are expanded
+    QString hint;
+  };
+  State state() const;
+  // Replaces the list with 'state'; emits currentChanged and displayChanged once.
+  void setState(const State& state);
   const std::vector<core::Measurement>& measurements() const { return _measurements; }
 
   // Stable id of the result at index (survives removal of other results).
@@ -55,6 +72,8 @@ Q_SIGNALS:
   void displayChanged();
 
 private:
+  // The row of the result at 'index', not yet in the tree.
+  QTreeWidgetItem* createItem(int index) const;
   void copySelected();
   void exportCsv();
   void showContextMenu(const QPoint& pos);

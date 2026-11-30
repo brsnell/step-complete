@@ -38,6 +38,13 @@ public:
   // Re-reads every plane from the tool (call after loading a model: offset ranges change).
   void refresh();
 
+  // Follows another model's section planes (docs/designs/multiple-files.md): the panel now
+  // shows and edits 'model' (not owned, must outlive the panel or the next setModel), or the
+  // tool, wrapped in a SectionToolModel the panel owns. Re-reads everything; emits nothing.
+  void setModel(SectionModel* model);
+  void setTool(render::SectionTool* tool);
+  SectionModel* model() const { return _model; }
+
 Q_SIGNALS:
   // The user changed something; the view needs a redraw. Not emitted for tool-driven updates.
   void sectionChanged();
@@ -74,7 +81,10 @@ private:
   template <typename Fn>
   void edit(int index, Fn&& change);
 
+  void connectModel();
+
   SectionModel* _model;
+  SectionModel* _ownedModel = nullptr; // the adapter setTool made, if any
   std::array<Row, 3> _rows;
   QCheckBox* _handles = nullptr;
   bool _busy = false; // our own writes / widget updates: ignore echoes

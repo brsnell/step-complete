@@ -172,6 +172,10 @@ private:
   void createActions();
   void createDocks();
   void connectTab(ModelTab* tab);
+  // Shows the tab's assembly tree in the Assembly dock (a no-op if it already does).
+  void showTreeOf(ModelTab* tab);
+  // Fills Properties, Import Messages and the unit in the status bar from the tab's import.
+  void showImportSummaryOf(ModelTab* tab);
   void onGlInitialized(bool ok, const QString& message);
 
   // --- Files ------------------------------------------------------------------
@@ -287,8 +291,6 @@ private:
   void applyViewPreferences(const ViewPreferences& preferences);
   void showAbout();
 
-  AssemblyTreeModel* _treeModel = nullptr;
-  AssemblyFilterProxy* _treeProxy = nullptr;
   QLineEdit* _treeFilter = nullptr;
   QTreeView* _treeView = nullptr;
   QDockWidget* _treeDock = nullptr;

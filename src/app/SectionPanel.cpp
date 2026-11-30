@@ -40,6 +40,7 @@ int axisOf(const gp_Dir& normal) {
 SectionPanel::SectionPanel(render::SectionTool* tool, QWidget* parent)
     : SectionPanel(new SectionToolModel(tool), parent) {
   _model->setParent(this);
+  _ownedModel = _model;
 }
 
 SectionPanel::SectionPanel(SectionModel* model, QWidget* parent) : QWidget(parent), _model(model) {
@@ -79,10 +80,37 @@ SectionPanel::SectionPanel(SectionModel* model, QWidget* parent) : QWidget(paren
     Q_EMIT sectionChanged();
   });
   connect(reset, &QPushButton::clicked, this, &SectionPanel::onReset);
-  connect(_model, &SectionModel::planeChanged, this, &SectionPanel::onToolChanged);
-  connect(_model, &SectionModel::pickChanged, this, &SectionPanel::refreshPickButtons);
+  connectModel();
 
   refresh();
+}
+
+void SectionPanel::connectModel() {
+  connect(_model, &SectionModel::planeChanged, this, &SectionPanel::onToolChanged);
+  connect(_model, &SectionModel::pickChanged, this, &SectionPanel::refreshPickButtons);
+}
+
+void SectionPanel::setModel(SectionModel* model) {
+  if (model == nullptr || model == _model) {
+    return;
+  }
+  disconnect(_model, nullptr, this, nullptr);
+  if (_ownedModel != nullptr && _ownedModel != model) {
+    delete _ownedModel;
+    _ownedModel = nullptr;
+  }
+  _model = model;
+  connectModel();
+  for (Row& row : _rows) {
+    row.customChosen = false; // a choice made for the other model's plane
+  }
+  refresh();
+}
+
+void SectionPanel::setTool(render::SectionTool* tool) {
+  auto* model = new SectionToolModel(tool, this);
+  setModel(model);
+  _ownedModel = model;
 }
 
 void SectionPanel::buildRow(int index, QGridLayout* layout) {
