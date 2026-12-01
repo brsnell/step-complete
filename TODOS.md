@@ -107,7 +107,7 @@ note would also need to say whether it follows the plane.
 Shipped as v1.7.0 on 2026-11-30 with several files open in tabs
 ([design](docs/designs/multiple-files.md)), see `CHANGELOG.md`. v1.7.1 (same day) fixes a crash on
 Windows when opening a file (Intel Iris Xe refused the shared OpenGL driver's `wglShareLists`):
-each tab now has its own driver. Confirm on that machine. Still to check by hand: several
+each tab now has its own driver (confirmed on that machine, 2026-12-01). Still to check by hand: several
 large models on Windows with a real GPU (memory per tab, switching), and Show in Explorer and
 Show in Finder.
 
