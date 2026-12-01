@@ -72,6 +72,16 @@ public:
   AssemblyIndex() = default;
   explicit AssemblyIndex(const DocumentPtr& document);
 
+  // Ids that stand in for the document's label entries, by NodeId. An assembly editor's snapshot
+  // is a copy of the editor's document, with labels of its own; it reports the editor's ids, so
+  // they stay the same from one edit to the next (docs/designs/assembly-editor.md, decision 5).
+  struct Identity {
+    std::vector<std::string> pathIds;
+    std::vector<std::string> prototypeIds;
+  };
+  // Throws std::invalid_argument unless both lists have one id per node.
+  AssemblyIndex(const DocumentPtr& document, Identity identity);
+
   const DocumentPtr& document() const { return _document; }
   bool isEmpty() const { return _nodes.empty(); }
 
@@ -132,6 +142,7 @@ private:
                const std::optional<Quantity_ColorRGBA>& parentColor, bool parentVisible, int depth);
 
   DocumentPtr _document;
+  Identity _identity; // empty: ids come from the labels
   std::vector<AssemblyNode> _nodes;
   std::vector<NodeId> _roots;
   std::vector<NodeId> _partInstances;

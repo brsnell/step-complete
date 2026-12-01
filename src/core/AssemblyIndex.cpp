@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <set>
+#include <stdexcept>
 
 namespace sc::core {
 
@@ -193,7 +194,17 @@ std::vector<NodeId> AssemblyIndex::subtree(NodeId id) const {
   return result;
 }
 
+AssemblyIndex::AssemblyIndex(const DocumentPtr& document, Identity identity) : AssemblyIndex(document) {
+  if (identity.pathIds.size() != _nodes.size() || identity.prototypeIds.size() != _nodes.size()) {
+    throw std::invalid_argument("AssemblyIndex: one id per node expected");
+  }
+  _identity = std::move(identity);
+}
+
 std::vector<std::string> AssemblyIndex::pathIds() const {
+  if (!_identity.pathIds.empty()) {
+    return _identity.pathIds;
+  }
   std::vector<std::string> ids(_nodes.size());
   // Nodes are stored in tree order, so a parent's id is always ready before its children's.
   for (const AssemblyNode& node : _nodes) {
@@ -211,6 +222,9 @@ std::vector<std::string> AssemblyIndex::pathIds() const {
 std::string AssemblyIndex::pathId(NodeId id) const {
   if (id < 0 || static_cast<size_t>(id) >= _nodes.size()) {
     return {};
+  }
+  if (!_identity.pathIds.empty()) {
+    return _identity.pathIds[static_cast<size_t>(id)];
   }
   std::vector<NodeId> chain;
   for (NodeId current = id; current != NoNode; current = node(current).parent) {
@@ -240,6 +254,9 @@ NodeId AssemblyIndex::nodeForPathId(const std::string& id) const {
 std::string AssemblyIndex::prototypeId(NodeId id) const {
   if (id < 0 || static_cast<size_t>(id) >= _nodes.size()) {
     return {};
+  }
+  if (!_identity.prototypeIds.empty()) {
+    return _identity.prototypeIds[static_cast<size_t>(id)];
   }
   TCollection_AsciiString entry;
   TDF_Tool::Entry(node(id).prototypeLabel, entry);
