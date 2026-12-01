@@ -19,8 +19,9 @@ namespace sc::test {
 //
 // 8 nodes, 5 part instances, 2 unique parts.
 //
-// withHiddenInstance: OCCT 7.6's STEP *writer* crashes in WriteColors on hidden
-// component instances, so STEP round-trip tests build the fixture without it.
+// withHiddenInstance: OCCT's STEP *writer* crashes in WriteColors on hidden component instances
+// (7.6, and still 8.0.1: STEPCAFControl_Writer::writeColors), so STEP round-trip tests build
+// the fixture without it.
 core::DocumentPtr buildFixtureAssembly(bool withHiddenInstance = true);
 
 // Writes the document as STEP AP214 in the given unit ("MM", "INCH", ...).
