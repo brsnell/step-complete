@@ -26,6 +26,8 @@ Update 2026-11-26: v1.1 (M6), v1.2 (M7), v1.3 (M8, markup), v1.4 (M9, exploded v
 
 **Context:** The workflow already signs and notarizes when the secrets exist ([packaging/README.md](packaging/README.md)): `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, plus `MACOS_NOTARY_APPLE_ID`, `MACOS_NOTARY_TEAM_ID`, `MACOS_NOTARY_PASSWORD` for notarization; `WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PASSWORD` for Windows. Buying them is a cost decision for the maintainer, not code. v1.0 can ship unsigned if that decision is to wait.
 
+**Update 2026-12-01:** Windows is planned with Azure Artifact Signing (~$10/month, individual identity, no token or renewals), replacing the PFX secrets: [design](docs/designs/windows-artifact-signing.md), DRAFT. The Apple Developer ID is still a separate decision.
+
 **Effort:** S (operator setup, not code)
 **Priority:** P2
 **Depends on:** A decision to pay for the certificates.
