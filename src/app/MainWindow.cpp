@@ -440,7 +440,7 @@ bool MainWindow::areCamerasLinked() const {
 }
 
 void MainWindow::updateCameraLink() {
-  const auto shownView = [this](TabPane* pane) -> render::OcctViewport* {
+  const auto shownView = [](TabPane* pane) -> render::OcctViewport* {
     ModelTab* tab = pane != nullptr ? pane->currentTab() : nullptr;
     return tab != nullptr ? tab->viewport() : nullptr;
   };
