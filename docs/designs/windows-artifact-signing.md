@@ -1,6 +1,7 @@
 # Windows code signing with Azure Artifact Signing
 
-Status: DRAFT (2026-12-01)
+Status: ON HOLD (2026-12-01): waiting for the maintainer's business entity (decision 8), planned for
+early 2027.
 
 ## What
 
@@ -13,7 +14,7 @@ Trusted Signing), Microsoft's hosted signing service:
 - every signature is SHA-256 and timestamped, so it stays valid after the short-lived signing
   certificate expires.
 
-Users see "Verified publisher" with the maintainer's name instead of "Unknown publisher" in
+Users see "Verified publisher" with the business's name instead of "Unknown publisher" in
 the SmartScreen and UAC prompts. Without the signing settings the packages build unsigned,
 as they do today.
 
@@ -32,8 +33,8 @@ turned on, unsigned DLLs can be blocked outright. The maintainer compared three 
 
 Artifact Signing is the cheapest route that signs what users actually download from GitHub
 Releases. It needs no hardware token or yearly renewal, and the same account signs any program
-the maintainer publishes, not only STEP Complete. The maintainer is in the US, where individual
-developers can sign up.
+the maintainer publishes, not only STEP Complete. The maintainer is in the US, where the service
+is offered.
 
 ## Decisions
 
@@ -96,11 +97,22 @@ developers can sign up.
    The installer smoke test also checks that the installed `StepComplete.exe` and `unins000.exe`
    carry a valid signature whenever signing is set up.
 
-8. **The publisher name is the maintainer's legal name.** An individual identity validation
-   puts the validated name in the certificate's subject, and Windows shows it in the UAC
-   prompt and in each file's Properties > Digital Signatures. That name is public on every
-   download. A business identity would show the business name instead, but needs a registered
-   business. The maintainer chose the individual identity.
+8. **The publisher is a business, not the maintainer's name.** The certificate's subject is the
+   validated legal name, shown in the UAC prompt and in each file's Properties > Digital
+   Signatures, on every download. An individual identity would publish the maintainer's legal
+   name, which the maintainer declined (2026-12-01). So the signing identity is an
+   **organization** identity for a business the maintainer plans to register in early 2027.
+   Work waits for that.
+
+   **Risk:** a Microsoft Q&A answer (May 2025, not official documentation) says organization
+   validation needs at least three years of verifiable business history. If that holds, a new
+   business can't use Artifact Signing until about 2030. The fallback is an OV certificate from
+   a commercial CA in the business's name, with the CA's cloud key storage so CI can sign
+   (for example SSL.com eSigner), at roughly $150–440 a year plus the cloud fee. CAs validate a
+   business by its registration, a publicly listed phone number and often a D-U-N-S number,
+   not by its age. Only the `signtool` arguments in decision 2 and the sign-in step in decision 5
+   change; decisions 3, 4, 6 and 7 stay. Confirm the rule with Microsoft before paying for
+   either.
 
 9. **One account for every program.** The Artifact Signing account and certificate profile are
    not tied to STEP Complete. Another repository can sign with the same profile after adding a
@@ -113,8 +125,8 @@ developers can sign up.
    Artifact Signing account exists.
 2. In the subscription, register the `Microsoft.CodeSigning` resource provider and create an
    Artifact Signing account (Basic tier) in a US region. Note its endpoint URI.
-3. Request an **individual** identity validation, then complete Microsoft's identity
-   verification. This can take a few days.
+3. Request an **organization** identity validation for the business, with its legal name,
+   registration and EIN. This can take a few days and may ask for documents.
 4. Once it's validated, create a **Public Trust** certificate profile.
 5. Create an Entra ID app registration. Add a federated credential for GitHub Actions with
    organization `brsnell`, repository `step-complete`, entity type *Environment* and name
