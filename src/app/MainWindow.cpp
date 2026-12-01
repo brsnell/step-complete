@@ -141,11 +141,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   resize(1280, 800);
   setAcceptDrops(true);
 
-  // One OpenGL driver for every model's viewport (docs/designs/multiple-files.md).
-  _graphicDriver = render::OcctViewport::createGraphicDriver();
   // Each open file is a tab; with none open, the window shows the empty page: a tab without a
   // model, whose viewport also tells at startup whether OpenGL works.
-  _emptyTab = new ModelTab(_graphicDriver, this);
+  _emptyTab = new ModelTab(this);
   _emptyTab->setObjectName(QStringLiteral("emptyModelTab"));
   _tab = _emptyTab;
   connectTab(_emptyTab);
@@ -339,7 +337,7 @@ ModelTab* MainWindow::tabForPath(const QString& path) const {
 }
 
 ModelTab* MainWindow::createTab() {
-  auto* tab = new ModelTab(_graphicDriver, _tabs);
+  auto* tab = new ModelTab(_tabs);
   connectTab(tab);
   connect(tab->viewport(), &render::OcctViewport::glInitialized, this,
           [this, tab](bool ok, const QString& message) { onTabGlInitialized(tab, ok, message); });

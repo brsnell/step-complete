@@ -25,8 +25,8 @@
 
 namespace sc::app {
 
-ModelTab::ModelTab(const OccHandle<Graphic3d_GraphicDriver>& driver, QWidget* parent) : QWidget(parent) {
-  _viewport = new render::OcctViewport(this, driver);
+ModelTab::ModelTab(QWidget* parent) : QWidget(parent) {
+  _viewport = new render::OcctViewport(this);
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->addWidget(_viewport);

@@ -12,8 +12,6 @@
 #include "core/PartsList.h"
 #include "core/PmiModel.h"
 
-#include <Graphic3d_GraphicDriver.hxx>
-
 #include <QColor>
 #include <QMainWindow>
 #include <QPointer>
@@ -414,7 +412,6 @@ private:
   QAction* _nextTabAction = nullptr;
   QAction* _previousTabAction = nullptr;
   QAction* _frameRateAction = nullptr;
-  OccHandle<Graphic3d_GraphicDriver> _graphicDriver; // shared by every model's viewport
 
   QPointer<ImportJob> _import;
   QPointer<QProgressDialog> _progress;

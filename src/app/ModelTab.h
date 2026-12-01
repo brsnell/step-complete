@@ -14,7 +14,6 @@
 #include "core/PmiModel.h"
 #include "core/StepImporter.h"
 
-#include <Graphic3d_GraphicDriver.hxx>
 #include <TopoDS_Shape.hxx>
 
 #include <QColor>
@@ -66,8 +65,9 @@ class ModelTab : public QWidget {
   Q_OBJECT
 
 public:
-  // 'driver' is the OpenGL driver shared by every tab's viewport (null: one of its own).
-  explicit ModelTab(const OccHandle<Graphic3d_GraphicDriver>& driver, QWidget* parent = nullptr);
+  // Each tab's viewport has an OpenGL driver of its own: sharing one makes OCCT call
+  // wglShareLists on Qt's context, which Intel's Windows driver refuses (docs/designs/multiple-files.md).
+  explicit ModelTab(QWidget* parent = nullptr);
   ~ModelTab() override;
 
   ModelTab(const ModelTab&) = delete;
