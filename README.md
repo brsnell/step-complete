@@ -34,8 +34,7 @@ x86_64 by the `Dev OCCT` workflow and installed under `/usr/local`. (Ubuntu's ow
 which is too old: the code needs OCCT 8. On other systems, use the vcpkg presets below.)
 
 ```bash
-sudo apt install build-essential cmake ninja-build qt6-base-dev libgl-dev libgtest-dev \
-  libfontconfig-dev libfreetype-dev rapidjson-dev
+sudo apt install build-essential cmake ninja-build qt6-base-dev libgl-dev libgtest-dev libfontconfig-dev
 ```
 
 ```bash
