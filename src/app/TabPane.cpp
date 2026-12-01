@@ -94,11 +94,19 @@ std::vector<ModelTab*> TabPane::modelTabs() const {
   return tabs;
 }
 
-void TabPane::addTab(ModelTab* tab, const QString& path) {
+void TabPane::addTab(ModelTab* tab, const QString& title, const QString& toolTip) {
   const QSignalBlocker blocker(_tabs); // the first tab would become current
-  const int index = _tabs->addTab(tab, QFileInfo(path).fileName());
-  _tabs->setTabToolTip(index, QDir::toNativeSeparators(path));
+  const int index = _tabs->addTab(tab, title);
+  _tabs->setTabToolTip(index, toolTip);
   updatePage();
+}
+
+void TabPane::setTabTitle(ModelTab* tab, const QString& title, const QString& toolTip) {
+  const int index = indexOf(tab);
+  if (index >= 0) {
+    _tabs->setTabText(index, title);
+    _tabs->setTabToolTip(index, toolTip);
+  }
 }
 
 void TabPane::setCurrentTab(ModelTab* tab) {

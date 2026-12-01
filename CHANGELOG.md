@@ -5,7 +5,28 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
 
 ## [Unreleased]
 
+### Added
+- Assembly editor (in progress, for 2.0; [design](docs/designs/assembly-editor.md)):
+  - **Starting an assembly:** File > New Assembly (`Ctrl+N`) opens an untitled assembly in a
+    tab, and File > Edit as New Assembly copies the current model into one. The file itself is
+    never changed.
+  - **Adding parts:** Edit > Add to Assembly (also in the right-click menus) copies the selected
+    parts and sub-assemblies into an open assembly or a new one, where they sat in their file.
+    Rows can also be dragged from the Assembly tree onto an assembly shown in the other pane.
+    Edit > Insert File copies a whole file in without opening it.
+  - **Editing:** Duplicate (`Ctrl+D`) and Delete act on the selected instances, and Edit > Undo
+    and Redo step through every change.
+  - **Saving:** File > Save (`Ctrl+S`) and Save As (`Ctrl+Shift+S`) write a STEP file in
+    millimetres or inches. Names, colors, layers and materials are kept; PMI is not copied.
+    An assembly holding a part from a mesh file (STL, OBJ, glTF) is saved as AP242, which older
+    CAD software may not open.
+  - **Closing:** Close, Close All and Quit ask before discarding unsaved changes.
+  - **Reopening:** a file saved this way opens as an assembly again.
+
 ### Changed
+- File > Quit closes the window, so it asks about unsaved assemblies first.
+- The open-file cache re-reads each file once (it now also stores which program wrote a STEP
+  file).
 - Building from source needs OCCT 8.0 or newer, the version the packages have always used. Ubuntu's
   OCCT 7.6 is no longer supported; the README's Linux quick start installs a prebuilt OCCT 8.0.1
   for Ubuntu 24.04 instead. The packages do not change.

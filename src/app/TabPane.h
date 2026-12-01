@@ -36,7 +36,8 @@ public:
 
   // Adds the file's tab at the end, titled with the file name, the full path as tooltip. Does not
   // make it current.
-  void addTab(ModelTab* tab, const QString& path);
+  void addTab(ModelTab* tab, const QString& title, const QString& toolTip);
+  void setTabTitle(ModelTab* tab, const QString& title, const QString& toolTip);
   // Makes 'tab' current without emitting currentChanged.
   void setCurrentTab(ModelTab* tab);
   // Takes the tab out of the pane without emitting currentChanged; the caller owns it then.

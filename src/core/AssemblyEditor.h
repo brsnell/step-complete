@@ -25,7 +25,8 @@ enum class AddPlacement {
 
 struct SaveResult {
   bool ok = false;
-  std::string error; // set when !ok
+  std::string error;        // set when !ok
+  bool tessellated = false; // written as AP242, for a part read from a mesh file (AP214 cannot hold it)
 };
 
 // An assembly being built from instances of open models (docs/designs/assembly-editor.md).
@@ -79,6 +80,8 @@ public:
   bool canRedo() const;
   bool undo();
   bool redo();
+  // Forgets the undo history: what the assembly holds now is where it starts from.
+  void clearHistory();
 
   // Writes the current snapshot as STEP (see saveAssembly).
   SaveResult save(const std::string& utf8Path, LengthUnit unit, const ProgressCallback& progress = {}) const;

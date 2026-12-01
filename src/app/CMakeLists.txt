@@ -28,6 +28,8 @@ add_library(sc_app STATIC
   ExportGeometryDialog.cpp
   ExportJob.h
   ExportJob.cpp
+  SaveJob.h
+  SaveJob.cpp
   ClashDialog.h
   ClashDialog.cpp
   ClashJob.h

@@ -1,6 +1,6 @@
 # Assembly editor
 
-Status: APPROVED (2026-12-01); Phase 1 built
+Status: APPROVED (2026-12-01); Phases 1 and 2 built
 
 ## What
 
@@ -268,15 +268,46 @@ and redo through every kind of edit; save and reopen; inches; a failed save leav
 an STL part (AP242); and, with `SC_TEST_DATA_DIR`, the ten downloaded models (AP203, AP214 and the
 NIST AP242 files) copied, saved and read back with the same structure and extents.
 
-### Phase 2: assembly tabs
+### Phase 2: assembly tabs (done 2026-12-01)
 
-New Assembly, Add to Assembly (menu and drag between panes), Edit as New Assembly, Insert File,
-Duplicate, Delete, Undo/Redo, Save, Save As, the modified marker, the close and quit prompts,
-reopening files we wrote, and the scene variant that keeps prototypes.
+New Assembly (`Ctrl+N`), Edit as New Assembly, a new Edit menu (Undo, Redo, Add to Assembly,
+Duplicate `Ctrl+D`, Delete, Insert File), Save (`Ctrl+S`) and Save As (`Ctrl+Shift+S`, the unit
+chosen as the file type: "STEP, millimetres" or "STEP, inches"), the `*` marker, the close and
+quit prompts (Quit now closes the window), and reopening files we wrote. `ModelTab` holds the
+`AssemblyEditor` and a `QUndoStack` (in the window's `QUndoGroup`) whose commands step the
+editor's history; `SaveJob` writes a snapshot on a worker thread; `MainWindow::applySnapshot`
+shows each new snapshot through `SceneManager::updateModel`, which keeps the parts'
+presentations (keyed by `prototypeId`, each holding the snapshot whose label it reads, so a
+redraw never reads a closed document) and rebuilds only the instances. Hidden, transparent and
+selected nodes and the tree's open rows carry over by pathId. The kept data (saved views,
+colors, notes) of an untitled assembly is written under its file when it is first saved;
+`ModelDataStore::forget` drops a re-saved file's cached content key.
+
+What changed from the decisions while building:
+
+- **Selection after an edit is the tree's rows**, not the 3D selection: the 3D selection holds
+  parts, so selecting two copied sub-assemblies came back as their parts, and the next
+  Duplicate copied pins inside the shared definition. A click in the view still picks a part;
+  Phase 3's gizmo has to choose the instance level (decision 8).
+- **Dragging** goes from the Assembly tree onto an assembly's *view* in the other pane: there is
+  one tree, showing the current file, so "into its tree" (decision 9) does not exist. The rows
+  travel as `application/x-stepcomplete-nodes` (the tree model and node ids).
+- **Mate's `M`** (decision 8) is taken by Measure > Entity Info; Phase 4 picks another key.
+
+Measured (scratch benchmark, `tools/`' generator: 1,000 parts, 2,000 instances, 4 cores): an
+edit costs about 200 ms in the core (Release and Debug alike: the time is OCCT's), almost all of
+it copying the labels for the snapshot and indexing it twice; adding the whole model, 300 ms;
+saving it, 11 s on the worker thread. Hand-built assemblies of tens to hundreds of parts do not
+notice; at thousands, a move should not pay for a full snapshot. Phase 3 adds that fast path
+(the gizmo commits moves), as the Risks section planned.
+
+Tests (`app.main_window`): `assembliesAreBuiltFromOpenModelsWithUndo`,
+`assembliesSaveReopenAndAskBeforeClosing`, `dragOntoAnAssemblyAndExplodeExcludeEditing`.
 
 ### Phases 3 to 6
 
-- **Phase 3:** the Placement dock (decision 8, numeric) and `PlacementGizmo`.
+- **Phase 3:** the Placement dock (decision 8, numeric) and `PlacementGizmo`, and a snapshot
+  patched in place for a move (Phase 2's measurement).
 - **Phase 4:** Mate (`core/Mate`, the pick flow, Flip and offset afterwards).
 - **Phase 5:** sub-assemblies in the tree (decision 13) and Make Unique (decision 6).
 - **Phase 6:** patterns (`core/Pattern`, the dialog with its preview).

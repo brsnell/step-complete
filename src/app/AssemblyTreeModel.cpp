@@ -1,6 +1,9 @@
 #include "app/AssemblyTreeModel.h"
 
 #include <QApplication>
+#include <QDataStream>
+#include <QIODevice>
+#include <QMimeData>
 #include <QStyle>
 
 namespace sc::app {
@@ -180,7 +183,51 @@ Qt::ItemFlags AssemblyTreeModel::flags(const QModelIndex& index) const {
   if (!index.isValid()) {
     return Qt::NoItemFlags;
   }
-  return Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable;
+  return Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable | Qt::ItemIsDragEnabled;
+}
+
+namespace {
+
+const char* const NodesMimeType = "application/x-stepcomplete-nodes";
+
+} // namespace
+
+QStringList AssemblyTreeModel::mimeTypes() const {
+  return {QString::fromLatin1(NodesMimeType)};
+}
+
+QMimeData* AssemblyTreeModel::mimeData(const QModelIndexList& indexes) const {
+  QByteArray bytes;
+  QDataStream out(&bytes, QIODevice::WriteOnly);
+  out << quintptr(this);
+  QList<qint32> nodes;
+  for (const QModelIndex& index : indexes) {
+    const core::NodeId node = nodeId(index);
+    if (node != core::NoNode && !nodes.contains(node)) {
+      nodes.append(node);
+    }
+  }
+  out << nodes;
+  auto* data = new QMimeData();
+  data->setData(QString::fromLatin1(NodesMimeType), bytes);
+  return data;
+}
+
+std::optional<AssemblyTreeModel::DraggedNodes> AssemblyTreeModel::draggedNodes(const QMimeData* data) {
+  if (data == nullptr || !data->hasFormat(QString::fromLatin1(NodesMimeType))) {
+    return std::nullopt;
+  }
+  QDataStream in(data->data(QString::fromLatin1(NodesMimeType)));
+  quintptr source = 0;
+  QList<qint32> nodes;
+  in >> source >> nodes;
+  if (in.status() != QDataStream::Ok || nodes.isEmpty()) {
+    return std::nullopt;
+  }
+  DraggedNodes dragged;
+  dragged.source = reinterpret_cast<const AssemblyTreeModel*>(source);
+  dragged.nodes.assign(nodes.begin(), nodes.end());
+  return dragged;
 }
 
 QVariant AssemblyTreeModel::headerData(int section, Qt::Orientation orientation, int role) const {
