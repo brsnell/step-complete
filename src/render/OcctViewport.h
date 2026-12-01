@@ -109,7 +109,7 @@ public:
   // (hover highlight), which is what keeps hovering cheap on large models.
   void invalidateScene();
 
-  // Fits the camera to the scene; before the first initializeGL, as soon as it has run.
+  // Fits the camera to the scene; before the first initializeGL, on the first frame after it.
   void fitAll();
   void setStandardView(V3d_TypeOfOrientation orientation);
   void setPerspective(bool enabled);
@@ -194,6 +194,11 @@ protected:
 
 private:
   void updateOverlayPosition();
+  // The widget's size in device pixels, and telling OCCT's window about a new size. paintGL
+  // does it every frame; a fit does it first, since the widget may have been resized since the
+  // last frame and the fit needs the right aspect ratio.
+  NCollection_Vec2<int> widgetPixelSize() const;
+  void syncViewSize(const NCollection_Vec2<int>& pixels);
   void resizeEvent(QResizeEvent* event) override;
   // While the camera moves, parts smaller than a few pixels are skipped so orbiting
   // big assemblies stays fluid on old GPUs; full detail returns when it stops.
@@ -218,7 +223,7 @@ private:
   QString _glInfo;
   QString _glSummary;
   bool _glReady = false;
-  bool _fitAllPending = false; // fitAll before the view had a window
+  bool _fitAllPending = false; // fitAll before the view had a window: done on its first frame
   bool _glFailed = false;
   qreal _lastDpr = 0.0; // 0 until the first check
 

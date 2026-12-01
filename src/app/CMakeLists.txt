@@ -4,6 +4,8 @@ add_library(sc_app STATIC
   MainWindow.cpp
   ModelTab.h
   ModelTab.cpp
+  TabPane.h
+  TabPane.cpp
   ImportJob.h
   ImportJob.cpp
   AssemblyTreeModel.h

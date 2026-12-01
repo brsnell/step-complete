@@ -32,8 +32,8 @@ class QModelIndex;
 class QListWidget;
 class QMenu;
 class QProgressDialog;
+class QSplitter;
 class QStackedWidget;
-class QTabWidget;
 class QTimer;
 class QTreeView;
 
@@ -67,6 +67,7 @@ class ThicknessPanel;
 class ExplodePanel;
 class PmiPanel;
 class SectionPanel;
+class TabPane;
 struct ViewPreferences;
 class PropertiesPanel;
 
@@ -172,7 +173,6 @@ public:
   int importMarkupFrom(const QString& path, QString* error = nullptr);
 
 protected:
-  bool eventFilter(QObject* watched, QEvent* event) override;
   void dragEnterEvent(QDragEnterEvent* event) override;
   void dropEvent(QDropEvent* event) override;
 
@@ -183,6 +183,10 @@ private:
 
   // --- Tabs ---------------------------------------------------------------------
   std::vector<ModelTab*> allTabs() const; // the empty page first
+  // The panes of the 3D area (docs/designs/side-by-side-views.md), and the one holding 'tab'
+  // (null for the empty page).
+  std::vector<TabPane*> panes() const;
+  TabPane* paneOf(ModelTab* tab) const;
   ModelTab* tabForPath(const QString& path) const;
   // A tab for a new model: connected, with the window's preferences, units and style.
   ModelTab* createTab();
@@ -203,9 +207,10 @@ private:
   void closeAllTabs();
   void closeOtherTabs(ModelTab* keep);
   void closeTabsToTheRightOf(ModelTab* tab);
-  void showTabMenu(const QPoint& pos); // on the tab bar: close, copy the path, show in folder
-  void deleteTab(ModelTab* tab);       // disconnects, removes and deletes; never the current tab
-  void showNeighborTab(int step);      // +1 next, -1 previous, wrapping around
+  // On a tab: close, copy the path, show in folder.
+  void showTabMenu(ModelTab* tab, const QPoint& globalPos);
+  void deleteTab(ModelTab* tab);  // disconnects, removes and deletes; never the current tab
+  void showNeighborTab(int step); // +1 next, -1 previous, wrapping around
   void openNextQueuedFile();
   // Shows the tab's assembly tree in the Assembly dock (a no-op if it already does).
   void showTreeOf(ModelTab* tab);
@@ -405,8 +410,10 @@ private:
   // while no file is open, so never null.
   ModelTab* _tab = nullptr;
   ModelTab* _emptyTab = nullptr;
-  QTabWidget* _tabs = nullptr;      // one tab per open file
-  QStackedWidget* _pages = nullptr; // the empty page or the tabs
+  QSplitter* _panes = nullptr;      // the panes of the 3D area, one tab per open file
+  TabPane* _paneA = nullptr;        // the first pane, always there
+  TabPane* _activePane = nullptr;   // the pane whose current file the docks show
+  QStackedWidget* _pages = nullptr; // the empty page or the panes
   QStringList _openQueue;           // files waiting for the import in progress
   QAction* _closeAllAction = nullptr;
   QAction* _nextTabAction = nullptr;

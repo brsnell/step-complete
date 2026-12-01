@@ -1,6 +1,6 @@
 # Side-by-side views
 
-Status: DRAFT (2026-12-01), awaiting approval
+Status: APPROVED (2026-12-01)
 
 ## What
 
@@ -137,10 +137,20 @@ Q_SIGNALS:
 
 Each phase is one PR, green on CI.
 
-### Phase 1: panes, still one (no behavior change)
+### Phase 1: panes, still one (done 2026-12-01)
 
-`TabPane` with the current tab widget moved into it; `MainWindow` reaches tabs only through
-`_activePane`, `paneOf`, `allTabs`. The 29+ `app.main_window` tests pass unchanged.
+`TabPane` (`src/app/TabPane.{h,cpp}`) holds the tab widget (`modelTabs`) with its settings,
+middle-click close and context menu, and reports them as `currentChanged`, `closeRequested` and
+`menuRequested`, each naming the `ModelTab`. The window's tabs page is a `QSplitter`
+(`modelPanes`) holding one pane (`paneA`); `MainWindow` reaches tabs only through `_activePane`,
+`panes()`, `paneOf()` and `allTabs()`, and closing, Close Others, Close Tabs to the Right, Next and
+Previous File and the tab menu act on the tab's own pane. The `app.main_window` tests pass unchanged.
+
+One bug surfaced and is fixed: `OcctViewport::fitAll` used OCCT's window size from the last frame,
+so a view resized since then (the first file opened, whose view initialized at a default
+200 × 150 before the new pane was laid out) was fitted with the wrong aspect ratio and drawn too
+large. A fit now tells OCCT the widget's size first, and a fit asked for before the view existed
+runs on its first frame rather than in `initializeGL`.
 
 ### Phase 2: split
 

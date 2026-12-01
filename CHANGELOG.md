@@ -5,6 +5,10 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
 
 ## [Unreleased]
 
+### Fixed
+- Fit All could zoom the model too far in or out when the 3D view had been resized since it
+  last drew a frame (for example, the first file opened after the window was laid out).
+
 ## [1.7.1] - 2026-11-30
 
 Windows installer and portable zip, Linux AppImage, and the Windows debug symbols.

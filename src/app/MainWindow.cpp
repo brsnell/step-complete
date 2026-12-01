@@ -27,6 +27,7 @@
 #include "app/PropertiesPanel.h"
 #include "app/SavedViewsDialog.h"
 #include "app/SectionPanel.h"
+#include "app/TabPane.h"
 #include "app/ThicknessJob.h"
 #include "app/ThicknessPanel.h"
 #include "core/FileFormat.h"
@@ -84,10 +85,9 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSettings>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
-#include <QTabBar>
-#include <QTabWidget>
 #include <QTimer>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -148,23 +148,20 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   _tab = _emptyTab;
   connectTab(_emptyTab);
   connect(_emptyTab->viewport(), &render::OcctViewport::glInitialized, this, &MainWindow::onGlInitialized);
-  _tabs = new QTabWidget(this);
-  _tabs->setObjectName(QStringLiteral("modelTabs"));
-  _tabs->setDocumentMode(true);
-  _tabs->setTabsClosable(true);
-  _tabs->setMovable(true);
-  _tabs->setElideMode(Qt::ElideMiddle);
-  _tabs->tabBar()->setUsesScrollButtons(true);
-  _tabs->tabBar()->installEventFilter(this); // middle-click closes a tab
-  _tabs->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
-  connect(_tabs->tabBar(), &QWidget::customContextMenuRequested, this, &MainWindow::showTabMenu);
-  connect(_tabs, &QTabWidget::currentChanged, this,
-          [this](int index) { activateTab(qobject_cast<ModelTab*>(_tabs->widget(index))); });
-  connect(_tabs, &QTabWidget::tabCloseRequested, this,
-          [this](int index) { closeTab(qobject_cast<ModelTab*>(_tabs->widget(index))); });
+  // The open files' tabs are in panes (docs/designs/side-by-side-views.md): one, until split.
+  _panes = new QSplitter(Qt::Horizontal, this);
+  _panes->setObjectName(QStringLiteral("modelPanes"));
+  _panes->setChildrenCollapsible(false);
+  _paneA = new TabPane(QStringLiteral("modelTabs"), _panes);
+  _paneA->setObjectName(QStringLiteral("paneA"));
+  _panes->addWidget(_paneA);
+  _activePane = _paneA;
+  connect(_paneA, &TabPane::currentChanged, this, &MainWindow::activateTab);
+  connect(_paneA, &TabPane::closeRequested, this, &MainWindow::closeTab);
+  connect(_paneA, &TabPane::menuRequested, this, &MainWindow::showTabMenu);
   _pages = new QStackedWidget(this);
   _pages->addWidget(_emptyTab);
-  _pages->addWidget(_tabs);
+  _pages->addWidget(_panes);
   setCentralWidget(_pages);
 
   // Centered hint on the empty page.
@@ -299,12 +296,16 @@ MainWindow::~MainWindow() {
   disconnect(_thicknessPanel, nullptr, this, nullptr);
   disconnect(_comparisonPanel, nullptr, this, nullptr);
   disconnect(_markupPanel, nullptr, this, nullptr);
-  disconnect(_tabs, nullptr, this, nullptr);
+  for (TabPane* pane : panes()) {
+    disconnect(pane, nullptr, this, nullptr);
+  }
   // Each tab removes its presentations while its viewer exists; nothing of it may reach the
   // window meanwhile.
   _tab = nullptr;
-  while (_tabs->count() > 0) {
-    deleteTab(qobject_cast<ModelTab*>(_tabs->widget(0)));
+  for (TabPane* pane : panes()) {
+    while (pane->count() > 0) {
+      deleteTab(pane->tabAt(0));
+    }
   }
   deleteTab(_emptyTab);
 }
@@ -314,22 +315,49 @@ MainWindow::~MainWindow() {
 // ---------------------------------------------------------------------------------
 
 int MainWindow::openTabCount() const {
-  return _tabs->count();
+  int count = 0;
+  for (TabPane* pane : panes()) {
+    count += pane->count();
+  }
+  return count;
 }
 
 std::vector<ModelTab*> MainWindow::allTabs() const {
   std::vector<ModelTab*> tabs{_emptyTab};
-  for (int i = 0; i < _tabs->count(); ++i) {
-    tabs.push_back(qobject_cast<ModelTab*>(_tabs->widget(i)));
+  for (TabPane* pane : panes()) {
+    for (ModelTab* tab : pane->modelTabs()) {
+      tabs.push_back(tab);
+    }
   }
   return tabs;
 }
 
+std::vector<TabPane*> MainWindow::panes() const {
+  std::vector<TabPane*> result;
+  for (int i = 0; i < _panes->count(); ++i) {
+    if (auto* pane = qobject_cast<TabPane*>(_panes->widget(i))) {
+      result.push_back(pane);
+    }
+  }
+  return result;
+}
+
+TabPane* MainWindow::paneOf(ModelTab* tab) const {
+  for (TabPane* pane : panes()) {
+    if (pane->contains(tab)) {
+      return pane;
+    }
+  }
+  return nullptr;
+}
+
 ModelTab* MainWindow::tabForPath(const QString& path) const {
   const QString canonical = QFileInfo(path).canonicalFilePath();
-  for (int i = 0; i < _tabs->count(); ++i) {
-    auto* tab = qobject_cast<ModelTab*>(_tabs->widget(i));
-    if (!canonical.isEmpty() && QFileInfo(tab->path()).canonicalFilePath() == canonical) {
+  if (canonical.isEmpty()) {
+    return nullptr;
+  }
+  for (ModelTab* tab : allTabs()) {
+    if (tab != _emptyTab && QFileInfo(tab->path()).canonicalFilePath() == canonical) {
       return tab;
     }
   }
@@ -337,7 +365,7 @@ ModelTab* MainWindow::tabForPath(const QString& path) const {
 }
 
 ModelTab* MainWindow::createTab() {
-  auto* tab = new ModelTab(_tabs);
+  auto* tab = new ModelTab(_activePane);
   connectTab(tab);
   connect(tab->viewport(), &render::OcctViewport::glInitialized, this,
           [this, tab](bool ok, const QString& message) { onTabGlInitialized(tab, ok, message); });
@@ -372,10 +400,10 @@ void MainWindow::activateTab(ModelTab* tab) {
   }
   leaveTab();
   _tab = target;
-  _pages->setCurrentWidget(target == _emptyTab ? static_cast<QWidget*>(_emptyTab) : _tabs);
-  if (target != _emptyTab && _tabs->currentWidget() != target) {
-    const QSignalBlocker blocker(_tabs);
-    _tabs->setCurrentWidget(target);
+  _pages->setCurrentWidget(target == _emptyTab ? static_cast<QWidget*>(_emptyTab) : _panes);
+  if (TabPane* pane = paneOf(target)) {
+    _activePane = pane;
+    pane->setCurrentTab(target);
   }
   enterTab();
 }
@@ -576,19 +604,13 @@ QString MainWindow::crashModelContext(const ModelTab* tab) const {
 }
 
 void MainWindow::closeTab(ModelTab* tab) {
-  const int index = _tabs->indexOf(tab);
-  if (tab == nullptr || index < 0) {
+  TabPane* pane = paneOf(tab);
+  if (pane == nullptr) {
     return;
   }
   if (tab == _tab) {
     // The neighbor to the right becomes current, else the one to the left, else the empty page.
-    ModelTab* next = nullptr;
-    if (index + 1 < _tabs->count()) {
-      next = qobject_cast<ModelTab*>(_tabs->widget(index + 1));
-    } else if (index > 0) {
-      next = qobject_cast<ModelTab*>(_tabs->widget(index - 1));
-    }
-    activateTab(next);
+    activateTab(pane->neighborOf(tab));
   }
   deleteTab(tab);
   updateActions();
@@ -597,20 +619,22 @@ void MainWindow::closeTab(ModelTab* tab) {
 
 void MainWindow::closeAllTabs() {
   activateTab(nullptr);
-  while (_tabs->count() > 0) {
-    deleteTab(qobject_cast<ModelTab*>(_tabs->widget(0)));
+  for (TabPane* pane : panes()) {
+    while (pane->count() > 0) {
+      deleteTab(pane->tabAt(0));
+    }
   }
   updateActions();
   core::releaseFreedMemory();
 }
 
 void MainWindow::closeOtherTabs(ModelTab* keep) {
-  if (_tabs->indexOf(keep) < 0) {
+  TabPane* pane = paneOf(keep);
+  if (pane == nullptr) {
     return;
   }
   activateTab(keep);
-  for (int i = _tabs->count() - 1; i >= 0; --i) {
-    auto* tab = qobject_cast<ModelTab*>(_tabs->widget(i));
+  for (ModelTab* tab : pane->modelTabs()) {
     if (tab != keep) {
       deleteTab(tab);
     }
@@ -620,15 +644,16 @@ void MainWindow::closeOtherTabs(ModelTab* keep) {
 }
 
 void MainWindow::closeTabsToTheRightOf(ModelTab* tab) {
-  const int index = _tabs->indexOf(tab);
-  if (index < 0) {
+  TabPane* pane = paneOf(tab);
+  if (pane == nullptr) {
     return;
   }
-  if (_tabs->currentIndex() > index) {
+  const int index = pane->indexOf(tab);
+  if (pane->indexOf(_tab) > index) {
     activateTab(tab); // the current tab is one of those closing
   }
-  while (_tabs->count() > index + 1) {
-    deleteTab(qobject_cast<ModelTab*>(_tabs->widget(_tabs->count() - 1)));
+  while (pane->count() > index + 1) {
+    deleteTab(pane->tabAt(pane->count() - 1));
   }
   updateActions();
   core::releaseFreedMemory();
@@ -657,18 +682,18 @@ void showInFolder(const QString& path) {
 
 } // namespace
 
-void MainWindow::showTabMenu(const QPoint& pos) {
-  const int index = _tabs->tabBar()->tabAt(pos);
-  auto* tab = qobject_cast<ModelTab*>(_tabs->widget(index));
-  if (tab == nullptr) {
+void MainWindow::showTabMenu(ModelTab* tab, const QPoint& globalPos) {
+  TabPane* pane = paneOf(tab);
+  if (pane == nullptr) {
     return;
   }
+  const int index = pane->indexOf(tab);
   QMenu menu(this);
   menu.addAction(tr("&Close"), this, [this, tab] { closeTab(tab); });
   menu.addAction(tr("Close &Others"), this, [this, tab] { closeOtherTabs(tab); })
-      ->setEnabled(_tabs->count() > 1);
+      ->setEnabled(pane->count() > 1);
   menu.addAction(tr("Close Tabs to the &Right"), this, [this, tab] { closeTabsToTheRightOf(tab); })
-      ->setEnabled(index + 1 < _tabs->count());
+      ->setEnabled(index + 1 < pane->count());
   menu.addSeparator();
   const QString path = tab->path();
   menu.addAction(tr("Copy &Path"), this,
@@ -680,7 +705,7 @@ void MainWindow::showTabMenu(const QPoint& pos) {
 #else
   menu.addAction(tr("Show in &Folder"), this, [path] { showInFolder(path); });
 #endif
-  menu.exec(_tabs->tabBar()->mapToGlobal(pos));
+  menu.exec(globalPos);
 }
 
 void MainWindow::deleteTab(ModelTab* tab) {
@@ -689,18 +714,15 @@ void MainWindow::deleteTab(ModelTab* tab) {
                                        tab->sectionTool(), tab->treeModel()}) {
     disconnect(object, nullptr, this, nullptr);
   }
-  const int index = _tabs->indexOf(tab);
-  if (index >= 0) {
-    const QSignalBlocker blocker(_tabs); // the current tab is already another one
-    _tabs->removeTab(index);
+  if (TabPane* pane = paneOf(tab)) {
+    pane->removeTab(tab); // the current tab is already another one
   }
   delete tab;
 }
 
 void MainWindow::showNeighborTab(int step) {
-  const int count = _tabs->count();
-  if (count > 1) {
-    _tabs->setCurrentIndex((_tabs->currentIndex() + step + count) % count);
+  if (ModelTab* next = _activePane->tabAfterCurrent(step)) {
+    activateTab(next);
   }
 }
 
@@ -2054,9 +2076,9 @@ void MainWindow::updateActions() {
   const bool hasSelection = hasModel && !selectedNodes().empty();
   _closeAction->setEnabled(hasModel);
   if (_closeAllAction != nullptr) {
-    _closeAllAction->setEnabled(_tabs->count() > 0);
-    _nextTabAction->setEnabled(_tabs->count() > 1);
-    _previousTabAction->setEnabled(_tabs->count() > 1);
+    _closeAllAction->setEnabled(openTabCount() > 0);
+    _nextTabAction->setEnabled(_activePane->count() > 1);
+    _previousTabAction->setEnabled(_activePane->count() > 1);
   }
   if (_compareAction != nullptr) {
     _compareAction->setEnabled(hasModel && !_tab->checks().comparisonJob);
@@ -2220,8 +2242,7 @@ void MainWindow::onImportFinished() {
     // The model opens in a tab of its own, made only now that it loaded.
     std::shared_ptr<const core::AssemblyIndex> index = job->index();
     ModelTab* tab = createTab();
-    const int tabIndex = _tabs->addTab(tab, fileName);
-    _tabs->setTabToolTip(tabIndex, QDir::toNativeSeparators(job->path()));
+    _activePane->addTab(tab, job->path());
     activateTab(tab); // the panels now show the new, still empty, tab
     _tab->scene()->setModel(index);
     _tab->sectionTool()->setBounds(_tab->scene()->boundingBox(index->roots()));
@@ -2345,21 +2366,6 @@ void MainWindow::dropEvent(QDropEvent* event) {
   if (any) {
     event->acceptProposedAction();
   }
-}
-
-bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
-  // A middle click on a tab closes it, as in browsers.
-  if (watched == _tabs->tabBar() && event->type() == QEvent::MouseButtonRelease) {
-    const auto* mouse = static_cast<QMouseEvent*>(event);
-    if (mouse->button() == Qt::MiddleButton) {
-      const int index = _tabs->tabBar()->tabAt(mouse->position().toPoint());
-      if (index >= 0) {
-        closeTab(qobject_cast<ModelTab*>(_tabs->widget(index)));
-        return true;
-      }
-    }
-  }
-  return QMainWindow::eventFilter(watched, event);
 }
 
 // ---------------------------------------------------------------------------------

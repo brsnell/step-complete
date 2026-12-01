@@ -137,7 +137,7 @@ what the tabs work must keep possible for each.
 
 **Why:** Comparing two revisions or mating parts by eye without switching tabs.
 
-**Update 2026-12-01:** [design](docs/designs/side-by-side-views.md) drafted, awaiting approval: two files in two panes, cameras linked on orientation and zoom. Two views of one file come later.
+**Update 2026-12-01:** [design](docs/designs/side-by-side-views.md) approved: two files in two panes, cameras linked on orientation and zoom. Two views of one file come later.
 
 **Effort:** M
 **Priority:** P2
