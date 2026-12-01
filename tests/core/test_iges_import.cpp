@@ -102,8 +102,8 @@ TEST(IgesImport, AnInchFileIsScaledToMillimetres) {
 }
 
 TEST(IgesImport, TheContentDecidesTheFormat) {
-  // STEP saved as .igs, and IGES saved as .stp, open as what they are. (No hidden instance: OCCT
-  // 7.6's STEP writer crashes in WriteColors on it, as the other STEP-writing tests note.)
+  // STEP saved as .igs, and IGES saved as .stp, open as what they are. (No hidden instance: OCCT's
+  // STEP writer crashes in WriteColors on it, see test::buildFixtureAssembly.)
   const std::string step = test::tempPath("really_step.igs");
   ASSERT_TRUE(test::writeStep(test::buildFixtureAssembly(false), step));
   const std::string iges = test::tempPath("really_iges.stp");
