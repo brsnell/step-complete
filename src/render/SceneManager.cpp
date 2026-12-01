@@ -244,6 +244,27 @@ void SceneManager::updateModel(std::shared_ptr<const core::AssemblyIndex> index)
   buildParts();
 }
 
+void SceneManager::updatePlacements(std::shared_ptr<const core::AssemblyIndex> index) {
+  if (!_index || !index || index->nodes().size() != _index->nodes().size()) {
+    updateModel(std::move(index));
+    return;
+  }
+  _index = std::move(index);
+  setPartOffsets({}); // places every part from the new index
+}
+
+std::vector<OccHandle<AIS_InteractiveObject>>
+SceneManager::presentationsOf(const std::vector<core::NodeId>& nodes) const {
+  std::vector<OccHandle<AIS_InteractiveObject>> out;
+  for (const core::NodeId id : expandToParts(nodes)) {
+    const PartEntry* part = entry(id);
+    if (part != nullptr && part->visible && !part->object.IsNull()) {
+      out.push_back(part->object);
+    }
+  }
+  return out;
+}
+
 void SceneManager::buildParts() {
   if (!_index) {
     return;

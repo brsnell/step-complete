@@ -3278,7 +3278,10 @@ void MainWindow::exportGeometryTo(const QString& path, const core::GeometryExpor
 
   // The job keeps the model alive, so closing or replacing it meanwhile is safe; the export
   // simply finishes with the parts it was given.
-  _export = new ExportJob(index, std::move(parts), path, options, this);
+  // An assembly's glTF and OBJ writers read placements from its document: after a move, only the
+  // exact snapshot has them (core::AssemblyEditor::exactSnapshot; the node ids are the same).
+  _export = new ExportJob(_tab->isAssembly() ? _tab->editor()->exactSnapshot() : index, std::move(parts),
+                          path, options, this);
   const QString name = QFileInfo(path).fileName();
   _exportProgress = new QProgressDialog(tr("Exporting %1...").arg(name), tr("Cancel"), 0, 100, this);
   _exportProgress->setWindowTitle(tr("Export Geometry"));
@@ -4508,7 +4511,7 @@ bool MainWindow::saveAssembly(ModelTab* tab, const QString& path, core::LengthUn
         tr("%1 is open in another tab. Close it first, or choose another name.").arg(fileName));
     return false;
   }
-  SaveJob job(tab->editor()->snapshot(), path, unit);
+  SaveJob job(tab->editor()->exactSnapshot(), path, unit); // made here: the editor is not thread-safe
   QProgressDialog progress(tr("Saving %1...").arg(fileName), QString(), 0, 100, this);
   progress.setWindowModality(Qt::WindowModal);
   progress.setMinimumDuration(400);

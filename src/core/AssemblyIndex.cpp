@@ -201,6 +201,21 @@ AssemblyIndex::AssemblyIndex(const DocumentPtr& document, Identity identity) : A
   _identity = std::move(identity);
 }
 
+AssemblyIndex AssemblyIndex::withPlacementsOf(const AssemblyIndex& placed) const {
+  if (placed._nodes.size() != _nodes.size()) {
+    throw std::invalid_argument("AssemblyIndex: placements of another structure");
+  }
+  AssemblyIndex copy(*this);
+  for (size_t i = 0; i < _nodes.size(); ++i) {
+    if (placed._nodes[i].parent != _nodes[i].parent || placed._nodes[i].kind != _nodes[i].kind) {
+      throw std::invalid_argument("AssemblyIndex: placements of another structure");
+    }
+    copy._nodes[i].location = placed._nodes[i].location;
+  }
+  copy._documentHasPlacements = false;
+  return copy;
+}
+
 std::vector<std::string> AssemblyIndex::pathIds() const {
   if (!_identity.pathIds.empty()) {
     return _identity.pathIds;

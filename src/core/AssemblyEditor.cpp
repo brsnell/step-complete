@@ -157,7 +157,7 @@ AssemblyEditor::AssemblyEditor(const std::string& rootName) : _document(std::mak
   markAssembly(_root);
   TDataStd_Name::Set(_root, TCollection_ExtendedString(rootName.c_str(), true));
   _document->ocaf()->SetUndoLimit(UndoLimit); // what came before is the starting point, not an edit
-  refresh();
+  refresh(EditKind::Structure);
 }
 
 AssemblyEditor::~AssemblyEditor() = default;
@@ -195,7 +195,7 @@ std::unique_ptr<AssemblyEditor> AssemblyEditor::reopen(const AssemblyIndex& mode
   }
   editor->_shapes->UpdateAssemblies();
   ocaf->SetUndoLimit(undoLimit);
-  editor->refresh();
+  editor->refresh(EditKind::Structure);
   return editor;
 }
 
@@ -204,7 +204,7 @@ std::string AssemblyEditor::rootPathId() const {
 }
 
 template <typename Change>
-bool AssemblyEditor::edit(Change&& change) {
+bool AssemblyEditor::edit(EditKind kind, Change&& change) {
   const OccHandle<TDocStd_Document>& ocaf = _document->ocaf();
   ocaf->OpenCommand();
   bool changed = false;
@@ -222,7 +222,12 @@ bool AssemblyEditor::edit(Change&& change) {
     return false;
   }
   ocaf->CommitCommand();
-  refresh();
+  _done.push_back(kind);
+  if (_done.size() > static_cast<size_t>(UndoLimit)) {
+    _done.erase(_done.begin()); // OCAF forgets its oldest step too
+  }
+  _undone.clear();
+  refresh(kind);
   return true;
 }
 
@@ -241,15 +246,28 @@ void AssemblyEditor::removeOrphans() {
   }
 }
 
-void AssemblyEditor::refresh() {
+void AssemblyEditor::refresh(EditKind kind) {
   _live = std::make_unique<AssemblyIndex>(_document);
+  _liveIds.clear();
+  for (NodeId id = 0; id < static_cast<NodeId>(_live->nodes().size()); ++id) {
+    _liveIds.emplace(_live->pathId(id), id);
+  }
+  _exact.reset();
+  if (kind == EditKind::Move && _snapshot && _snapshot->nodes().size() == _live->nodes().size()) {
+    // Only placements changed: the snapshot keeps its document (copying it is most of an edit's
+    // cost) and takes the new placements from the editor's own index.
+    _snapshot = std::make_shared<const AssemblyIndex>(_snapshot->withPlacementsOf(*_live));
+    return;
+  }
+  _snapshot = copySnapshot();
+}
+
+std::shared_ptr<const AssemblyIndex> AssemblyEditor::copySnapshot() const {
   AssemblyIndex::Identity identity;
   identity.pathIds = _live->pathIds();
   identity.prototypeIds.reserve(identity.pathIds.size());
-  _liveIds.clear();
   for (NodeId id = 0; id < static_cast<NodeId>(identity.pathIds.size()); ++id) {
     identity.prototypeIds.push_back(_live->prototypeId(id));
-    _liveIds.emplace(identity.pathIds[static_cast<size_t>(id)], id);
   }
 
   // The snapshot copies labels only: shapes (and their meshes) are shared with the editor.
@@ -260,7 +278,17 @@ void AssemblyEditor::refresh() {
   VisMaterialMap visMaterials;
   copyDefinition(_root, shapes, copies, visMaterials);
   shapes->UpdateAssemblies();
-  _snapshot = std::make_shared<const AssemblyIndex>(document, std::move(identity));
+  return std::make_shared<const AssemblyIndex>(document, std::move(identity));
+}
+
+std::shared_ptr<const AssemblyIndex> AssemblyEditor::exactSnapshot() {
+  if (_snapshot->documentHasPlacements()) {
+    return _snapshot;
+  }
+  if (!_exact) {
+    _exact = copySnapshot();
+  }
+  return _exact;
 }
 
 NodeId AssemblyEditor::liveNode(const std::string& pathId) const {
@@ -335,7 +363,7 @@ std::vector<std::string> AssemblyEditor::add(const AssemblyIndex& source, const 
   const TDF_Label parentDefinition = _live->node(parent).prototypeLabel;
   const gp_Trsf parentWorld = _live->node(parent).location.Transformation();
   std::vector<std::string> created;
-  edit([&] {
+  edit(EditKind::Structure, [&] {
     SourceCopies& copies = copiesFor(source.document());
     const OccHandle<XCAFDoc_ColorTool> colors = XCAFDoc_DocumentTool::ColorTool(_root);
     for (const NodeId id : tops) {
@@ -368,7 +396,7 @@ bool AssemblyEditor::remove(const std::vector<std::string>& pathIds) {
   if (instances.empty()) {
     return false;
   }
-  return edit([&] {
+  return edit(EditKind::Structure, [&] {
     for (const NodeId id : instances) {
       _shapes->RemoveComponent(_live->node(id).instanceLabel);
     }
@@ -379,7 +407,7 @@ bool AssemblyEditor::remove(const std::vector<std::string>& pathIds) {
 std::vector<std::string> AssemblyEditor::duplicate(const std::vector<std::string>& pathIds) {
   const std::vector<NodeId> instances = editableInstances(pathIds);
   std::vector<std::string> created;
-  edit([&] {
+  edit(EditKind::Structure, [&] {
     VisMaterialMap visMaterials;
     for (const NodeId id : instances) {
       const AssemblyNode& node = _live->node(id);
@@ -400,7 +428,7 @@ bool AssemblyEditor::setLocation(const std::string& pathId, const gp_Trsf& local
     return false;
   }
   const TDF_Label label = _live->node(instances.front()).instanceLabel;
-  return edit([&] {
+  return edit(EditKind::Move, [&] {
     // XCAF applies the given location after the current one: hand it the difference.
     const gp_Trsf current = XCAFDoc_ShapeTool::GetLocation(label).Transformation();
     TDF_Label reference;
@@ -413,7 +441,7 @@ bool AssemblyEditor::transform(const std::vector<std::string>& pathIds, const gp
   if (instances.empty()) {
     return false;
   }
-  return edit([&] {
+  return edit(EditKind::Move, [&] {
     bool moved = false;
     for (const NodeId id : instances) {
       const AssemblyNode& node = _live->node(id);
@@ -439,7 +467,12 @@ bool AssemblyEditor::undo() {
   if (!canUndo() || !_document->ocaf()->Undo()) {
     return false;
   }
-  refresh();
+  const EditKind kind = _done.empty() ? EditKind::Structure : _done.back();
+  if (!_done.empty()) {
+    _done.pop_back();
+  }
+  _undone.push_back(kind);
+  refresh(kind);
   return true;
 }
 
@@ -447,18 +480,25 @@ bool AssemblyEditor::redo() {
   if (!canRedo() || !_document->ocaf()->Redo()) {
     return false;
   }
-  refresh();
+  const EditKind kind = _undone.empty() ? EditKind::Structure : _undone.back();
+  if (!_undone.empty()) {
+    _undone.pop_back();
+  }
+  _done.push_back(kind);
+  refresh(kind);
   return true;
 }
 
 void AssemblyEditor::clearHistory() {
   _document->ocaf()->ClearUndos();
   _document->ocaf()->ClearRedos();
+  _done.clear();
+  _undone.clear();
 }
 
 SaveResult AssemblyEditor::save(const std::string& utf8Path, LengthUnit unit,
-                                const ProgressCallback& progress) const {
-  return saveAssembly(*_snapshot, utf8Path, unit, progress);
+                                const ProgressCallback& progress) {
+  return saveAssembly(*exactSnapshot(), utf8Path, unit, progress);
 }
 
 SaveResult saveAssembly(const AssemblyIndex& snapshot, const std::string& utf8Path, LengthUnit unit,
@@ -467,6 +507,10 @@ SaveResult saveAssembly(const AssemblyIndex& snapshot, const std::string& utf8Pa
   SaveResult result;
   if (!snapshot.document() || snapshot.partInstances().empty()) {
     result.error = "The assembly has no parts.";
+    return result;
+  }
+  if (!snapshot.documentHasPlacements()) {
+    result.error = "Internal error: the assembly's placements are not in its document (use exactSnapshot).";
     return result;
   }
   const fs::path target = fs::u8path(utf8Path);
