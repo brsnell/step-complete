@@ -1,0 +1,87 @@
+# Builds OCCT for development containers on Ubuntu 24.04 (Claude Code cloud sessions, see
+# CLAUDE.md) and attaches it to a prerelease, `deps-occt-<version>`. The packages build OCCT
+# through vcpkg instead; this is the same version with the same options (the vcpkg port's: Draw
+# and Tk off, FreeType and RapidJSON on, no TBB), installed under /usr/local so CMake finds it
+# without any flag. Building it takes about an hour, too long for a container's setup script,
+# which downloads this tarball instead.
+#
+# Run by hand when vcpkg.json's OCCT override changes. The tag does not start with "v", so
+# release.yml ignores it, and the release is marked as a prerelease, never "Latest".
+name: Dev OCCT
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "OCCT version, as in vcpkg.json's override (e.g. 8.0.1)"
+        required: true
+        default: "8.0.1"
+
+concurrency:
+  group: dev-occt-${{ inputs.version }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write # creates the prerelease
+
+jobs:
+  build:
+    name: OCCT ${{ inputs.version }} for Ubuntu 24.04 x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7 # vcpkg.json, to check the version
+
+      - name: Check the version against vcpkg.json
+        run: |
+          expected=$(jq -r '.overrides[] | select(.name == "opencascade") | .version' vcpkg.json)
+          if [ "$VERSION" != "$expected" ]; then
+            echo "::error::vcpkg.json pins OCCT $expected, not $VERSION"
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build rapidjson-dev libfreetype-dev \
+            libfontconfig-dev libgl-dev libegl-dev libx11-dev
+
+      - name: Fetch OCCT
+        run: git clone --depth 1 --branch "V${VERSION//./_}" https://github.com/Open-Cascade-SAS/OCCT.git occt
+
+      - name: Configure
+        run: |
+          cmake -S occt -B occt-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DINSTALL_DIR=/usr/local -DINSTALL_DIR_LAYOUT=Unix \
+            -DBUILD_LIBRARY_TYPE=Shared -DBUILD_MODULE_Draw=OFF -DUSE_TK=OFF \
+            -DUSE_FREETYPE=ON -DUSE_RAPIDJSON=ON -DUSE_TBB=OFF -DUSE_FREEIMAGE=OFF -DUSE_VTK=OFF \
+            -DBUILD_DOC_Overview=OFF -DINSTALL_TEST_CASES=OFF
+
+      - name: Build
+        run: cmake --build occt-build
+
+      - name: Package
+        run: |
+          DESTDIR="$PWD/stage" cmake --install occt-build
+          # Samples and the environment scripts are not needed to build against OCCT.
+          rm -rf stage/usr/local/share/opencascade/samples stage/usr/local/bin/*.sh
+          archive="occt-${VERSION}-ubuntu-24.04-x86_64.tar.gz"
+          tar -C stage -czf "$archive" usr
+          sha256sum "$archive" > "$archive.sha256"
+          ls -l "$archive"
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="deps-occt-${VERSION}"
+          notes="OCCT ${VERSION} for development containers on Ubuntu 24.04 x86_64 (see CLAUDE.md). Not a STEP Complete release: extract it at / to get OCCT under /usr/local."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$ARCHIVE" "$ARCHIVE.sha256" --clobber
+          else
+            gh release create "$tag" "$ARCHIVE" "$ARCHIVE.sha256" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "Development dependency: OCCT ${VERSION}" --notes "$notes"
+          fi
