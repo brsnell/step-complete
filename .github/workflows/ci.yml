@@ -42,12 +42,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Install Qt, OCCT and clang-tidy (Ubuntu packages, as in README)
+      - name: Install Qt, OCCT 8 and clang-tidy (as in README's Linux quick start)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build qt6-base-dev libqt6opengl6-dev \
-            libgl-dev libgtest-dev libtbb-dev libocct-data-exchange-dev libocct-visualization-dev \
-            libocct-ocaf-dev libfontconfig-dev clang-tidy-18
+            libgl-dev libgtest-dev libfontconfig-dev clang-tidy-18
+          # OCCT 8.0.1 for Ubuntu 24.04, from the Dev OCCT workflow's prerelease (dev-occt.yml).
+          curl -fsSLO https://github.com/brsnell/step-complete/releases/download/deps-occt-8.0.1/occt-8.0.1-ubuntu-24.04-x86_64.tar.gz
+          sudo tar -C / -xzf occt-8.0.1-ubuntu-24.04-x86_64.tar.gz
+          sudo ldconfig
       - name: Configure and build
         # Building generates the files clang-tidy needs (Version.h, Qt's .moc files).
         run: |

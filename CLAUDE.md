@@ -34,7 +34,7 @@ the OCCT that the README's quick start installs under `/usr/local`: OCCT 8.0.1, 
 Ubuntu 24.04 by the `Dev OCCT` workflow (`.github/workflows/dev-occt.yml`) and attached to the
 `deps-occt-<version>` prerelease. Claude Code cloud sessions get it from the environment's setup
 script. When `vcpkg.json`'s OCCT override changes, run that workflow for the new version, then
-update the README's download line and the setup script.
+update the download line in the README, in `ci.yml`'s Naming job and in the setup script.
 
 ## Architecture
 
