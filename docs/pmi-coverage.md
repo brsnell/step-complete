@@ -12,7 +12,7 @@ What STEP Complete shows from AP242 PMI, measured on the NIST MBE PMI test model
 | Geometric tolerances (all 14 characteristics) | ✅ | Feature control frame with symbol, zone (⌀, S⌀, per-unit-length), material and zone modifiers, datum references in order |
 | Datums and datum targets | ✅ | One datum per letter (OCCT's per-reference copies are merged); target type, number, size |
 | Links to geometry | ✅ | Selecting PMI highlights the faces/edges it applies to, on every instance of the part |
-| Graphical presentation from the file | ✅ OCCT 8 / ⚠️ 7.6 | Polylines and tessellated annotations, drawn as authored. OCCT 7.6 does not read tessellated presentations (most NIST files) |
+| Graphical presentation from the file | ✅ | Polylines and tessellated annotations, drawn as authored |
 | Semantic-only rendering | ✅ | Screen-aligned boxed feature control frames, datum flags and dimension values at the annotation's text position (or the target's center), with a leader; labels sharing an anchor stack. Bundled STIX Two Math font covers every GD&T symbol. Linear dimensions get extension lines, a dimension line through the text position and constant-pixel-size arrowheads in the annotation plane (between the targets when the file has no placement); diameter/radius get an arrowed leader or a diameter/radius line across the circular feature; angular get arrowed leaders to the attachment points. `PmiScene::declutter(view)` moves overlapping labels apart for the current camera (greedy, screen space, call after fit; not per frame) with connectors to the anchors. Labels are on by default only when fewer than half of the items have file graphics (`setSemanticLabelsVisible`); items neither interpreted nor graphical draw nothing. Limits: angular dimensions have no arc; declutter is for the camera at the time of the call |
 | Saved views | ✅ parallel / ⚠️ central | Name, visible PMI, clipping planes and the camera: location, orientation and view window come from the STEP `CAMERA_MODEL_D3` (read by `StepImporter`, see gap 1), so the view shows the part as the exporter framed it. Parallel projection is verified on the NIST files; central projection (field of view from the window and plane distance) is implemented but untested, as no NIST file has one. Front/back plane distances are kept but not applied; the depth range is fitted to the model. Views without a STEP camera fall back to the saved orientation fitted to the model |
 | Not-interpreted annotations | ✅ | Listed under "Not Interpreted" and drawn from their graphics, never hidden |
@@ -87,9 +87,11 @@ fixes upstream (OCCT is open source; patches would go through a vcpkg overlay po
 2. **Lower tolerance sign is lost.** Plus/minus dimensions are stored as
    (nominal, |lower deviation|, upper deviation). A lower bound *above* the nominal (e.g. +0.05/+0.10)
    reads as −0.05. We always show the lower deviation as negative, which is correct for the common case.
-3. **Geometric tolerance magnitude on OCCT 7.6.** Values written as complex
-   `LENGTH_MEASURE_WITH_UNIT` instances read as 0 on 7.6 (e.g. CTC-01's flatness 0.2 mm). OCCT 8 reads them.
-4. **Tessellated presentations on OCCT 7.6** are not read (no graphics for CTC-01/02/03, FTC-06).
+3. **Geometric tolerance magnitude on OCCT 7.6** (no longer supported; builds need OCCT 8).
+   Values written as complex `LENGTH_MEASURE_WITH_UNIT` instances read as 0 on 7.6 (e.g. CTC-01's
+   flatness 0.2 mm). OCCT 8 reads them.
+4. **Tessellated presentations on OCCT 7.6** (no longer supported) were not read (no graphics for
+   CTC-01/02/03, FTC-06). OCCT 8 reads them.
 5. **Duplicated presentations.** OCCT sometimes stores an annotation's graphics a second time as a
    separate "dimension presentation". We fold these into the semantic item by name.
 6. **Some datum features have no geometry link** (e.g. CTC-01 datums B and C on 7.6).

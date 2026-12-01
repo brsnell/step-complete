@@ -535,9 +535,8 @@ under **View > Panels > PMI**).
 
 ### Limits
 
-Some data cannot be recovered from every file or from every OCCT version. For example, graphics
-of tessellated annotations are missing in builds that use OCCT 7.6, angular dimensions have no
-arc, and some saved views are framed as authored. See [pmi-coverage.md](pmi-coverage.md) for the
+Some data cannot be recovered from every file. For example, angular dimensions have no arc, and
+some saved views are framed as authored. See [pmi-coverage.md](pmi-coverage.md) for the
 supported features and known gaps.
 
 ## 8. Section views

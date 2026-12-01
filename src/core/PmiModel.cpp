@@ -54,7 +54,6 @@ void readPresentation(const OccHandle<Object>& object, PmiItem& item) {
   }
 }
 
-// Called through the tool instance: these are member functions in OCCT 7.x and static in 8.
 void readTargets(const OccHandle<XCAFDoc_DimTolTool>& tool, const TDF_Label& label, PmiItem& item) {
   occ::LabelSequence first, second;
   tool->GetRefShapeLabel(label, first, second);

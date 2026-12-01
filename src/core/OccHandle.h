@@ -4,8 +4,8 @@
 
 namespace sc {
 
-// Version-neutral OCCT smart pointer. OCCT 8 adds occ::handle<T>; 7.x only has
-// opencascade::handle<T>. Both name the same type, so we use the latter everywhere.
+// OCCT's smart pointer. OCCT 8 names it occ::handle<T> as well as opencascade::handle<T>; inside
+// namespace sc, `occ::` means sc::occ (core/OccCompat.h), so the project spells it OccHandle.
 template <class T>
 using OccHandle = opencascade::handle<T>;
 

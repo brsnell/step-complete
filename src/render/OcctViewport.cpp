@@ -27,7 +27,6 @@
 #include <Precision.hxx>
 #include <Prs3d_DatumAspect.hxx>
 #include <Standard_Failure.hxx>
-#include <Standard_Version.hxx>
 #include <V3d_AmbientLight.hxx>
 #include <V3d_DirectionalLight.hxx>
 #include <V3d_ImageDumpOptions.hxx>
@@ -802,9 +801,7 @@ QImage OcctViewport::dumpView(int width, int height) {
   options.Height = height;
   options.BufferType = Graphic3d_BT_RGBA;
   options.ToAdjustAspect = true; // match the camera aspect to the image, restored afterwards
-#if OCC_VERSION_HEX >= 0x070700
   options.TargetZLayerId = Graphic3d_ZLayerId_Topmost; // include the view cube (OSD layers)
-#endif
   if (!_view->ToPixMap(pixmap, options) || pixmap.IsEmpty() || pixmap.Width() != static_cast<size_t>(width) ||
       pixmap.Height() != static_cast<size_t>(height)) {
     return {};

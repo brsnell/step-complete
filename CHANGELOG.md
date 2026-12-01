@@ -5,6 +5,11 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
 
 ## [Unreleased]
 
+### Changed
+- Building from source needs OCCT 8.0 or newer, the version the packages have always used. Ubuntu's
+  OCCT 7.6 is no longer supported; the README's Linux quick start installs a prebuilt OCCT 8.0.1
+  for Ubuntu 24.04 instead. The packages do not change.
+
 ## [1.8.0] - 2026-12-01
 
 Windows installer and portable zip, Linux AppImage, and the Windows debug symbols. The macOS DMGs
