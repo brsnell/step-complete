@@ -1,6 +1,6 @@
 # Side-by-side views
 
-Status: APPROVED (2026-12-01)
+Status: APPROVED (2026-12-01); built in Phases 1 to 4 for v1.8 (M13), not released yet
 
 ## What
 
@@ -186,11 +186,13 @@ the area is not split. Tests: `splitMovesTheCurrentFileAcrossAndTheDocksFollowTh
   render tests do not link). Not measured yet: two views redrawing on the reference machine
   (Risks).
 
-### Phase 4: docs
+### Phase 4: docs (done 2026-12-01)
 
-`docs/user-guide.md` (a "Comparing two files side by side" section, the shortcut table),
-`CHANGELOG.md` under `[Unreleased]`, the README's controls, `docs/PLAN.md` (the next milestone),
-`TODOS.md` (move this item to the milestone; Measuring between two files keeps "Depends on" this).
+`docs/user-guide.md` (a "Comparing two files side by side" section under Opening files, the View
+menu, the shortcut table, the tab's menu, the items without shortcuts), the README's status line
+and controls, `docs/PLAN.md` (M13, v1.8, built and not released), `TODOS.md` (this item built,
+with the hands-on checks still open, and a new "Two views of one file" entry), and
+`CHANGELOG.md` under `[Unreleased]` (written in Phases 2 and 3).
 
 ## Tests
 

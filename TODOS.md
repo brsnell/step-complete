@@ -137,11 +137,23 @@ what the tabs work must keep possible for each.
 
 **Why:** Comparing two revisions or mating parts by eye without switching tabs.
 
-**Update 2026-12-01:** [design](docs/designs/side-by-side-views.md) approved: two files in two panes, cameras linked on orientation and zoom. Two views of one file come later.
+**Update 2026-12-01:** built for v1.8 (M13, [design](docs/designs/side-by-side-views.md)): two files in two panes, cameras linked on orientation and zoom. Still to do: two views of one file (below), and by hand, moving a view between panes on Windows and macOS (CI runs the render tests on Linux only) and two views redrawing on the reference machine (with the performance check under Release).
 
 **Effort:** M
 **Priority:** P2
 **Depends on:** Tabs.
+
+### Two views of one file
+
+**What:** A second view of the file shown (for example front and isometric at once), in the other pane.
+
+**Why:** The side-by-side work shows two files; looking at one model from two directions needs a second view of the same model.
+
+**Context:** Splits `ModelTab` into the model (viewer, context, scene, PMI, stored data, checks) and its views (`V3d_View`, camera, overlays); OCCT supports several `V3d_View`s on one viewer. Section planes are per view in OCCT and selection is per context: both need a decision. See the design's Later section.
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** Users asking for it.
 
 ### Measuring between two files
 

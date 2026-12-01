@@ -163,6 +163,38 @@ starts in the display style chosen last.
 Every open file stays in memory, so on a computer with little memory, close files you no longer
 need.
 
+### Comparing two files side by side
+
+**View > Split Right** (`Ctrl+\`) or **View > Split Down** divides the 3D area into two sides,
+each with its own row of tabs, so two files are on screen at once.
+
+- **Splitting with two or more files open** moves the file shown to the new side (right or
+  below). With one file open, the new side starts empty: the next file you open goes there.
+- **Move to Other Pane** (`Ctrl+Alt+\`, also on a tab's right-click menu) moves a file to the
+  other side. A file is on one side at a time.
+- **The current side** is the one you last clicked in: its view, its tab bar, or its empty page.
+  A thin colored line above its tabs marks it. The menus, panels, status bar and window title
+  follow its file, so a click in the other view first makes that file current, then orbits,
+  selects or measures there with that file's own measure mode and section planes. **View > Other
+  Pane** (`F6`) switches sides from the keyboard.
+- **Opening** a file adds it to the current side (dropping a file adds it to the side you drop it
+  on). A file that is already open shows its tab, on whichever side it is.
+- **Next File** and **Previous File** move through the current side's tabs. **Close** acts on the
+  current file; closing a side's last file shows the other side alone again. **View > Unsplit**
+  (`Ctrl+\` again) puts every file back in one row of tabs, the current side's first.
+
+**Link Cameras.** **View > Link Cameras** (`Ctrl+Shift+L`, while split) makes both sides turn,
+pan and zoom together: both views look at the same point at the same scale, so two revisions of
+a part overlap exactly, and mating parts line up where they sit in their files. When you turn it
+on, the other side takes the current side's camera. Every camera change on either side reaches
+the other: orbiting, Fit All (which fits the current side's model), standard and saved views,
+and Perspective. A file brought into view on either side while linked takes the linked camera,
+not the one it had. Everything else stays with each file (section planes, exploded view,
+display style, selection). Turning it off leaves both cameras where they are; Unsplit turns it
+off. Linked views redraw together, so on a slow computer orbiting is slower while linked.
+
+Export Image saves the current side's view.
+
 ## 4. Navigating the 3D view
 
 ![Orbiting a model](images/m0-screenshot.png)
@@ -217,6 +249,9 @@ the model.
   file's colors. Hidden Line keeps its white faces, and Wall Thickness and comparing revisions
   draw their own colors while they are on.
 - **Section View** (`X`) and **Exploded View** (`Shift+E`): see section 8.
+- **Next File**, **Previous File**, **Split Right**, **Split Down**, **Unsplit**, **Move to Other
+  Pane**, **Other Pane** and **Link Cameras**: see
+  [Comparing two files side by side](#comparing-two-files-side-by-side).
 - **Antialiasing (4x MSAA)** and **Show Frame Rate** (a frames-per-second overlay).
 - **Panels:** show or hide any dock panel.
 
@@ -693,6 +728,10 @@ On macOS the `Ctrl` of the standard file shortcuts is the Command key.
 | `Ctrl+Shift+W` | Close all files |
 | `Ctrl+Tab`, `Ctrl+PgDown` | Next file (tab) |
 | `Ctrl+Shift+Tab`, `Ctrl+PgUp` | Previous file (tab) |
+| `Ctrl+\` | Split right; unsplit when split |
+| `Ctrl+Alt+\` | Move the file shown to the other side |
+| `F6` | Other side (when split) |
+| `Ctrl+Shift+L` | Link cameras (when split) |
 | `Ctrl+Shift+E` | Export image |
 | `Ctrl+Shift+V` | Save the current view (View > Saved Views) |
 | `Ctrl+Shift+N` | Add a note (Markup menu) |
@@ -723,13 +762,13 @@ On macOS the `Ctrl` of the standard file shortcuts is the Command key.
 
 Mouse: left drag orbit; middle drag or Shift + left drag pan; wheel or Ctrl + left drag zoom;
 left click select; Shift + click add to selection; right click context menu. On a file's tab:
-middle click closes it; right click for Close Others, Close Tabs to the Right, Copy Path and
-Show in Folder.
+middle click closes it; right click for Close Others, Close Tabs to the Right, Move to Other
+Pane, Copy Path and Show in Folder.
 
 Menu items without shortcuts: Open Recent, Export Geometry, Export Parts List, Manage Saved Views, Set Material,
 Clear Material, Check Geometry, Check Clashes, Wall Thickness, Compare With, Show Markup, Export Markup,
 Import Markup, Delete All Markup, Mass Unit, Preferences, Show All PMI, PMI Labels from Semantics,
-Antialiasing, Show Frame Rate, Panels, Length Unit, Precision, Angle Unit, Help items.
+Antialiasing, Show Frame Rate, Split Down, Panels, Length Unit, Precision, Angle Unit, Help items.
 
 ## 13. Troubleshooting
 
