@@ -87,6 +87,21 @@ public:
   ModelTab* currentTab() const { return _tab; }
   int openTabCount() const;
 
+  // --- Side-by-side views (docs/designs/side-by-side-views.md) --------------------------
+  // View > Split Right / Split Down: a second pane, holding the current file when the pane has
+  // others (else empty and active, for the next Open). Does nothing when split or nothing is open.
+  void splitView(Qt::Orientation orientation);
+  // View > Unsplit: one pane again, the active pane's tabs first.
+  void unsplit();
+  bool isSplit() const { return _paneB != nullptr; }
+  // The pane whose current file the docks show.
+  TabPane* activePane() const { return _activePane; }
+  // Makes the pane active: its current file (or, while it is empty, no file) is what the docks show.
+  void activatePane(TabPane* pane);
+  // Move to Other Pane: splits first when needed; the moved file becomes current.
+  void moveToOtherPane(ModelTab* tab);
+  void showOtherPane(); // View > Other Pane (F6)
+
   // Exports the visible (or selected) parts in the background, with a progress dialog: what
   // File > Export Geometry does once its dialogs are answered. 'path' is the file, or the folder
   // for one STL per part. Does nothing while another export runs.
@@ -187,6 +202,12 @@ private:
   // (null for the empty page).
   std::vector<TabPane*> panes() const;
   TabPane* paneOf(ModelTab* tab) const;
+  TabPane* otherPane(TabPane* pane) const; // null while not split
+  TabPane* createPane(const QString& tabsObjectName);
+  void createSecondPane(Qt::Orientation orientation);
+  void setActivePane(TabPane* pane); // and its accent
+  void moveTab(ModelTab* tab, TabPane* to);
+  void updateCentralPage(); // the empty page, or the panes
   ModelTab* tabForPath(const QString& path) const;
   // A tab for a new model: connected, with the window's preferences, units and style.
   ModelTab* createTab();
@@ -410,9 +431,15 @@ private:
   // while no file is open, so never null.
   ModelTab* _tab = nullptr;
   ModelTab* _emptyTab = nullptr;
-  QSplitter* _panes = nullptr;      // the panes of the 3D area, one tab per open file
-  TabPane* _paneA = nullptr;        // the first pane, always there
-  TabPane* _activePane = nullptr;   // the pane whose current file the docks show
+  QSplitter* _panes = nullptr;    // the panes of the 3D area, one tab per open file
+  TabPane* _paneA = nullptr;      // the first pane, always there
+  TabPane* _paneB = nullptr;      // the second pane, while split
+  TabPane* _activePane = nullptr; // the pane whose current file the docks show
+  QAction* _splitRightAction = nullptr;
+  QAction* _splitDownAction = nullptr;
+  QAction* _unsplitAction = nullptr;
+  QAction* _moveToOtherPaneAction = nullptr;
+  QAction* _otherPaneAction = nullptr;
   QStackedWidget* _pages = nullptr; // the empty page or the panes
   QStringList _openQueue;           // files waiting for the import in progress
   QAction* _closeAllAction = nullptr;

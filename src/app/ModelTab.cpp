@@ -101,6 +101,10 @@ void ModelTab::declutterPmi() {
 bool ModelTab::eventFilter(QObject* watched, QEvent* event) {
   if (watched == _viewport) {
     switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+      Q_EMIT viewPressed();
+      break;
     case QEvent::MouseButtonRelease:
     case QEvent::Wheel:
     case QEvent::Resize:

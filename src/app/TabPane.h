@@ -5,7 +5,10 @@
 
 #include <vector>
 
+class QFrame;
+class QLabel;
 class QPoint;
+class QStackedWidget;
 class QTabWidget;
 
 namespace sc::app {
@@ -43,7 +46,12 @@ public:
   // The tab 'step' places from the current one, wrapping around; null with fewer than two tabs.
   ModelTab* tabAfterCurrent(int step) const;
 
+  // The accent line along the top that marks the active pane while the area is split.
+  void setActive(bool active);
+  bool isActive() const { return _active; }
+
 Q_SIGNALS:
+  void activated(sc::app::TabPane* pane);      // a press on its tab bar or its empty page
   void currentChanged(sc::app::ModelTab* tab); // the user chose another tab (null: empty)
   void closeRequested(sc::app::ModelTab* tab); // the tab's × or a middle click
   void menuRequested(sc::app::ModelTab* tab, const QPoint& globalPos); // a right click on a tab
@@ -52,7 +60,13 @@ protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+  void updatePage(); // the tabs, or the hint while the pane is empty
+
+  QFrame* _accent = nullptr;
+  QStackedWidget* _pages = nullptr;
   QTabWidget* _tabs = nullptr;
+  QLabel* _emptyHint = nullptr;
+  bool _active = false;
 };
 
 } // namespace sc::app

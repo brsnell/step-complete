@@ -152,11 +152,19 @@ so a view resized since then (the first file opened, whose view initialized at a
 large. A fit now tells OCCT the widget's size first, and a fit asked for before the view existed
 runs on its first frame rather than in `initializeGL`.
 
-### Phase 2: split
+### Phase 2: split (done 2026-12-01)
 
-Split Right / Split Down / Unsplit, Move to Other Pane (View menu and tab menu), Other Pane
-(`F6`), the active-pane accent, activation by a press in a view or a click on a tab bar, opening
-into the active pane, closing the last tab of a pane, the empty second pane.
+View > Split Right (`Ctrl+\`), Split Down, Unsplit (`Ctrl+\` while split), Move to Other Pane
+(`Ctrl+Alt+\`, also in the tab menu) and Other Pane (`F6`); `MainWindow::splitView`, `unsplit`,
+`moveToOtherPane`, `activatePane`. The second pane (`paneB`, tab widget `modelTabs2`) is created
+on split and deleted later on unsplit (unsplitting can run inside one of its own signals, when its
+last tab is closed on its bar). The active pane shows a 2 px accent in the palette's highlight
+(`activePaneAccent`) while split; an empty pane shows the open hint (`emptyPaneHint`).
+`ModelTab::viewPressed` (its viewport's event filter, ahead of the view and the tools) and a
+press on a pane's tab bar or hint make that pane active. A drop opens into the pane dropped on.
+`activateTab` makes the tab's pane active; the empty page shows only while nothing is open and
+the area is not split. Tests: `splitMovesTheCurrentFileAcrossAndTheDocksFollowTheActivePane`,
+`splitWithOneFileMoveAndUnsplit`; the tab menu test counts the new item.
 
 ### Phase 3: Link Cameras
 

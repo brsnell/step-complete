@@ -18,6 +18,7 @@
 #include "app/MeasurementsPanel.h"
 #include "app/ModelTab.h"
 #include "app/SectionPanel.h"
+#include "app/TabPane.h"
 #include "app/ThicknessJob.h"
 #include "app/ThicknessPanel.h"
 #include "core/Version.h"
@@ -982,8 +983,9 @@ private Q_SLOTS:
     // The menu of the middle tab: every item, Close Tabs to the Right enabled.
     QStringList items;
     QVERIFY(chooseFromTabMenu(tabs, 1, QString(), &items));
-    QCOMPARE(items.size(), 5);
+    QCOMPARE(items.size(), 6);
     QVERIFY(items.contains(QStringLiteral("Close Tabs to the &Right")));
+    QVERIFY(items.contains(QStringLiteral("&Move to Other Pane")));
 
     // Copy Path copies the clicked tab's file, wherever the current tab is.
     QVERIFY(chooseFromTabMenu(tabs, 1, QStringLiteral("Copy &Path")));
@@ -1008,6 +1010,7 @@ private Q_SLOTS:
     QVERIFY(chooseFromTabMenu(tabs, 0, QString(), nullptr, &enabled));
     QVERIFY(!enabled.contains(QStringLiteral("Close &Others")));
     QVERIFY(!enabled.contains(QStringLiteral("Close Tabs to the &Right")));
+    QVERIFY(!enabled.contains(QStringLiteral("&Move to Other Pane")));
     QVERIFY(chooseFromTabMenu(tabs, 0, QStringLiteral("&Close")));
     QCOMPARE(tabs->count(), 0);
   }
@@ -1069,6 +1072,167 @@ private Q_SLOTS:
     QVERIFY(!closeAll->isEnabled());
     QVERIFY(!_close->isEnabled());
     QCOMPARE(_window->windowTitle(), QString::fromUtf8(sc::core::AppName));
+  }
+
+  // Side-by-side views (docs/designs/side-by-side-views.md): two files on screen, the docks and
+  // menus follow the pane last pressed in, and each file keeps its own tools.
+  void splitMovesTheCurrentFileAcrossAndTheDocksFollowTheActivePane() {
+    auto* tabsA = _window->findChild<QTabWidget*>(QStringLiteral("modelTabs"));
+    QAction* splitRight = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("Split Ri&ght"));
+    QAction* otherPane = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("Oth&er Pane"));
+    QAction* next = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("Ne&xt File"));
+    QAction* section = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("Se&ction View"));
+    QAction* distance = menuAction(*_window, QStringLiteral("&Measure"), QStringLiteral("&Distance"));
+    QVERIFY(tabsA && splitRight && otherPane && next && section && distance);
+    QVERIFY(!splitRight->isEnabled()); // nothing open
+    QCOMPARE(splitRight->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_Backslash));
+
+    openFixture();
+    sc::app::ModelTab* fixture = _window->currentTab();
+    openModel(_samePlacePath);
+    sc::app::ModelTab* other = _window->currentTab();
+    QVERIFY(splitRight->isEnabled());
+    QVERIFY(!otherPane->isEnabled());
+
+    // Split Right: the current file moves to the new pane on the right, which is active.
+    splitRight->trigger();
+    QVERIFY(_window->isSplit());
+    auto* tabsB = _window->findChild<QTabWidget*>(QStringLiteral("modelTabs2"));
+    QVERIFY(tabsB != nullptr);
+    QCOMPARE(tabsA->count(), 1);
+    QCOMPARE(tabsB->count(), 1);
+    QCOMPARE(tabsA->currentWidget(), static_cast<QWidget*>(fixture));
+    QCOMPARE(tabsB->currentWidget(), static_cast<QWidget*>(other));
+    QCOMPARE(_window->currentTab(), other);
+    QCOMPARE(_window->activePane()->objectName(), QStringLiteral("paneB"));
+    QVERIFY(_window->windowTitle().startsWith(QFileInfo(_samePlacePath).fileName()));
+    QTRY_VERIFY(fixture->viewport()->isVisible() && other->viewport()->isVisible());
+    QVERIFY(fixture->viewport()->mapTo(_window, QPoint()).x() <
+            other->viewport()->mapTo(_window, QPoint()).x());
+    QVERIFY(_window->findChild<QWidget*>(QStringLiteral("paneB"))
+                ->findChild<QWidget*>(QStringLiteral("activePaneAccent"))
+                ->isVisible());
+    QVERIFY(!_window->findChild<QWidget*>(QStringLiteral("paneA"))
+                 ->findChild<QWidget*>(QStringLiteral("activePaneAccent"))
+                 ->isVisible());
+    QVERIFY(!splitRight->isEnabled());
+    QVERIFY(otherPane->isEnabled());
+    QVERIFY(!next->isEnabled()); // one file in this pane
+
+    // The right file measures; a press in the left view makes the left file current first, so
+    // the menus show its state, and the right file keeps measuring.
+    distance->trigger();
+    QVERIFY(other->measureTool()->isActive());
+    const QPoint centre = fixture->viewport()->rect().center();
+    QTest::mousePress(fixture->viewport(), Qt::MiddleButton, Qt::NoModifier, centre);
+    QTest::mouseRelease(fixture->viewport(), Qt::MiddleButton, Qt::NoModifier, centre);
+    QCOMPARE(_window->currentTab(), fixture);
+    QCOMPARE(_window->activePane()->objectName(), QStringLiteral("paneA"));
+    QVERIFY(_window->windowTitle().startsWith(QFileInfo(_path).fileName()));
+    QVERIFY(!distance->isChecked());
+    QVERIFY(other->measureTool()->isActive());
+    section->trigger();
+    QVERIFY(fixture->sectionTool()->isActive());
+
+    // Other Pane (F6) goes back: measuring, not cut.
+    otherPane->trigger();
+    QCOMPARE(_window->currentTab(), other);
+    QVERIFY(distance->isChecked());
+    QVERIFY(!section->isChecked());
+    QVERIFY(fixture->sectionTool()->isActive());
+
+    // Opening adds to the active pane; a file already open shows its pane.
+    openModel(_stlPath);
+    QCOMPARE(tabsB->count(), 2);
+    QVERIFY(next->isEnabled());
+    next->trigger(); // cycles this pane's files only
+    QCOMPARE(_window->currentTab(), other);
+    _window->openFileWhenReady(_path);
+    QCOMPARE(_window->currentTab(), fixture);
+    QCOMPARE(_window->activePane()->objectName(), QStringLiteral("paneA"));
+
+    // Closing the last file of a pane unsplits: the other pane's files fill the area.
+    _close->trigger();
+    QVERIFY(!_window->isSplit());
+    QCOMPARE(tabsA->count(), 2);
+    QCOMPARE(_window->openTabCount(), 2);
+    QCOMPARE(_window->currentTab(), other);
+    QTRY_VERIFY(_window->findChild<QTabWidget*>(QStringLiteral("modelTabs2")) == nullptr);
+    QVERIFY(splitRight->isEnabled());
+  }
+
+  // Splitting with one file opens an empty pane for the next file; moving and unsplitting keep
+  // every file, and closing everything leaves one pane.
+  void splitWithOneFileMoveAndUnsplit() {
+    auto* tabsA = _window->findChild<QTabWidget*>(QStringLiteral("modelTabs"));
+    QAction* splitDown = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("Split &Down"));
+    QAction* splitRight = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("Split Ri&ght"));
+    QAction* unsplit = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("&Unsplit"));
+    QAction* move = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("&Move to Other Pane"));
+    QAction* closeAll = menuAction(*_window, QStringLiteral("&File"), QStringLiteral("Close A&ll"));
+    QVERIFY(tabsA && splitDown && splitRight && unsplit && move && closeAll);
+    QVERIFY(!unsplit->isEnabled());
+
+    openFixture();
+    sc::app::ModelTab* fixture = _window->currentTab();
+    QVERIFY(!move->isEnabled()); // its pane would be left empty
+
+    // Split Down with one file: an empty, active pane below it; no file is current.
+    splitDown->trigger();
+    QVERIFY(_window->isSplit());
+    QCOMPARE(_window->activePane()->objectName(), QStringLiteral("paneB"));
+    QCOMPARE(_window->currentTab()->objectName(), QStringLiteral("emptyModelTab"));
+    QTRY_VERIFY(fixture->viewport()->isVisible()); // still shown above
+    auto* hint = _window->findChild<QWidget*>(QStringLiteral("paneB"))
+                     ->findChild<QWidget*>(QStringLiteral("emptyPaneHint"));
+    QVERIFY(hint != nullptr && hint->isVisible());
+    QVERIFY(unsplit->isEnabled());
+    QCOMPARE(unsplit->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_Backslash));
+    QVERIFY(splitRight->shortcut().isEmpty());
+
+    // The next file opens in the empty pane, below.
+    openModel(_samePlacePath);
+    sc::app::ModelTab* other = _window->currentTab();
+    auto* tabsB = _window->findChild<QTabWidget*>(QStringLiteral("modelTabs2"));
+    QVERIFY(tabsB != nullptr);
+    QCOMPARE(tabsB->currentWidget(), static_cast<QWidget*>(other));
+    QVERIFY(!hint->isVisible());
+    QVERIFY(fixture->viewport()->mapTo(_window, QPoint()).y() <
+            other->viewport()->mapTo(_window, QPoint()).y());
+
+    // A press on the other pane's tab bar makes that pane active too.
+    QTest::mousePress(tabsA->tabBar(), Qt::LeftButton, Qt::NoModifier, tabsA->tabBar()->tabRect(0).center());
+    QTest::mouseRelease(tabsA->tabBar(), Qt::LeftButton, Qt::NoModifier,
+                        tabsA->tabBar()->tabRect(0).center());
+    QCOMPARE(_window->currentTab(), fixture);
+
+    // Moving the top pane's only file down leaves it empty: one pane, both files, the moved one
+    // current.
+    QVERIFY(chooseFromTabMenu(tabsA, 0, QStringLiteral("&Move to Other Pane")));
+    QVERIFY(!_window->isSplit());
+    QCOMPARE(tabsA->count(), 2);
+    QCOMPARE(_window->currentTab(), fixture);
+
+    // Move to Other Pane with one pane splits it; Unsplit puts the active pane's files first.
+    move->trigger();
+    QVERIFY(_window->isSplit());
+    QCOMPARE(_window->currentTab(), fixture);
+    QCOMPARE(_window->activePane()->objectName(), QStringLiteral("paneB"));
+    unsplit->trigger();
+    QVERIFY(!_window->isSplit());
+    QCOMPARE(tabsA->count(), 2);
+    QCOMPARE(tabsA->widget(0), static_cast<QWidget*>(fixture));
+    QCOMPARE(tabsA->widget(1), static_cast<QWidget*>(other));
+    QCOMPARE(_window->currentTab(), fixture);
+
+    // Close All while split: the empty page, one pane.
+    splitRight->trigger();
+    QVERIFY(_window->isSplit());
+    closeAll->trigger();
+    QVERIFY(!_window->isSplit());
+    QCOMPARE(_window->openTabCount(), 0);
+    QCOMPARE(_window->currentTab()->objectName(), QStringLiteral("emptyModelTab"));
+    QVERIFY(!splitRight->isEnabled());
   }
 
   // Crash reports (docs/designs/crash-reporting.md): the context a report would contain follows

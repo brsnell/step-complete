@@ -152,13 +152,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   _panes = new QSplitter(Qt::Horizontal, this);
   _panes->setObjectName(QStringLiteral("modelPanes"));
   _panes->setChildrenCollapsible(false);
-  _paneA = new TabPane(QStringLiteral("modelTabs"), _panes);
+  _paneA = createPane(QStringLiteral("modelTabs"));
   _paneA->setObjectName(QStringLiteral("paneA"));
-  _panes->addWidget(_paneA);
   _activePane = _paneA;
-  connect(_paneA, &TabPane::currentChanged, this, &MainWindow::activateTab);
-  connect(_paneA, &TabPane::closeRequested, this, &MainWindow::closeTab);
-  connect(_paneA, &TabPane::menuRequested, this, &MainWindow::showTabMenu);
   _pages = new QStackedWidget(this);
   _pages->addWidget(_emptyTab);
   _pages->addWidget(_panes);
@@ -190,6 +186,12 @@ void MainWindow::connectTab(ModelTab* tab) {
   connect(tab->measureTool(), &render::MeasureTool::pickProgress, this, &MainWindow::onPickProgress);
   connect(tab->treeModel(), &AssemblyTreeModel::visibilityRequested, this, &MainWindow::setNodeVisible);
   connect(tab, &ModelTab::viewportSelectionChanged, this, &MainWindow::onViewportSelectionChanged);
+  // A press in the other pane's view: that file becomes current before the press acts.
+  connect(tab, &ModelTab::viewPressed, this, [this, tab] {
+    if (tab != _tab && paneOf(tab) != nullptr) {
+      activateTab(tab);
+    }
+  });
   // After the connection above: the window ignores a note pick's face selection first.
   tab->createMarkupScene();
   // Witnesses and PMI are sized in device pixels: rebuild them on a screen with other scaling.
@@ -342,6 +344,137 @@ std::vector<TabPane*> MainWindow::panes() const {
   return result;
 }
 
+TabPane* MainWindow::otherPane(TabPane* pane) const {
+  if (!isSplit()) {
+    return nullptr;
+  }
+  return pane == _paneA ? _paneB : _paneA;
+}
+
+TabPane* MainWindow::createPane(const QString& tabsObjectName) {
+  auto* pane = new TabPane(tabsObjectName, _panes);
+  connect(pane, &TabPane::currentChanged, this, &MainWindow::activateTab);
+  connect(pane, &TabPane::closeRequested, this, &MainWindow::closeTab);
+  connect(pane, &TabPane::menuRequested, this, &MainWindow::showTabMenu);
+  connect(pane, &TabPane::activated, this, &MainWindow::activatePane);
+  _panes->addWidget(pane);
+  return pane;
+}
+
+void MainWindow::createSecondPane(Qt::Orientation orientation) {
+  _panes->setOrientation(orientation);
+  _paneB = createPane(QStringLiteral("modelTabs2"));
+  _paneB->setObjectName(QStringLiteral("paneB"));
+  const int length = orientation == Qt::Horizontal ? _panes->width() : _panes->height();
+  _panes->setSizes({length / 2, length - length / 2});
+}
+
+void MainWindow::setActivePane(TabPane* pane) {
+  _activePane = pane;
+  for (TabPane* each : panes()) {
+    each->setActive(isSplit() && each == pane);
+  }
+}
+
+void MainWindow::updateCentralPage() {
+  _pages->setCurrentWidget(_tab == _emptyTab && !isSplit() ? static_cast<QWidget*>(_emptyTab) : _panes);
+}
+
+void MainWindow::activatePane(TabPane* pane) {
+  if (pane == nullptr || pane == _activePane) {
+    return;
+  }
+  if (ModelTab* tab = pane->currentTab()) {
+    activateTab(tab);
+    return;
+  }
+  // An empty pane: no file is current, and the next one opened lands here.
+  setActivePane(pane);
+  activateTab(nullptr);
+  updateActions();
+}
+
+void MainWindow::splitView(Qt::Orientation orientation) {
+  if (isSplit() || openTabCount() == 0) {
+    return;
+  }
+  TabPane* source = _activePane;
+  createSecondPane(orientation);
+  if (source->count() > 1 && source->contains(_tab)) {
+    moveTab(_tab, _paneB);
+  } else {
+    activatePane(_paneB);
+  }
+  updateActions();
+}
+
+void MainWindow::moveToOtherPane(ModelTab* tab) {
+  TabPane* from = paneOf(tab);
+  if (from == nullptr) {
+    return;
+  }
+  if (!isSplit()) {
+    if (from->count() < 2) {
+      return; // the pane it leaves would be empty at once
+    }
+    createSecondPane(Qt::Horizontal);
+  }
+  moveTab(tab, otherPane(from));
+  updateActions();
+}
+
+void MainWindow::showOtherPane() {
+  activatePane(otherPane(_activePane));
+}
+
+void MainWindow::moveTab(ModelTab* tab, TabPane* to) {
+  TabPane* from = paneOf(tab);
+  if (from == nullptr || to == nullptr || from == to) {
+    return;
+  }
+  from->removeTab(tab);
+  to->addTab(tab, tab->path());
+  activateTab(tab); // the moved file is current, in its new pane
+  if (from->count() == 0) {
+    unsplit(); // nothing is left on that side
+  }
+}
+
+void MainWindow::unsplit() {
+  if (!isSplit()) {
+    return;
+  }
+  ModelTab* current = _tab;
+  // The active pane's tabs first, then the other's, all in the first pane.
+  std::vector<ModelTab*> order = _activePane->modelTabs();
+  for (ModelTab* tab : otherPane(_activePane)->modelTabs()) {
+    order.push_back(tab);
+  }
+  for (TabPane* pane : panes()) {
+    for (ModelTab* tab : pane->modelTabs()) {
+      pane->removeTab(tab);
+    }
+  }
+  for (ModelTab* tab : order) {
+    _paneA->addTab(tab, tab->path());
+  }
+  // Deleted later: this may run inside one of the pane's own signals (a tab closed on its bar).
+  TabPane* removed = _paneB;
+  _paneB = nullptr;
+  disconnect(removed, nullptr, this, nullptr);
+  removed->hide();
+  removed->setParent(nullptr);
+  removed->deleteLater();
+  setActivePane(_paneA);
+  if (current != _emptyTab) {
+    _paneA->setCurrentTab(current);
+  } else {
+    activateTab(_paneA->currentTab()); // the empty pane was active
+  }
+  updateCentralPage();
+  updateActions();
+}
+
 TabPane* MainWindow::paneOf(ModelTab* tab) const {
   for (TabPane* pane : panes()) {
     if (pane->contains(tab)) {
@@ -395,16 +528,19 @@ void MainWindow::onTabGlInitialized(ModelTab* tab, bool ok, const QString& messa
 
 void MainWindow::activateTab(ModelTab* tab) {
   ModelTab* target = tab != nullptr ? tab : _emptyTab;
+  if (TabPane* pane = paneOf(target)) {
+    if (pane != _activePane) {
+      setActivePane(pane);
+      updateActions(); // Next and Previous File count this pane's tabs
+    }
+    pane->setCurrentTab(target);
+  }
   if (target == _tab) {
     return;
   }
   leaveTab();
   _tab = target;
-  _pages->setCurrentWidget(target == _emptyTab ? static_cast<QWidget*>(_emptyTab) : _panes);
-  if (TabPane* pane = paneOf(target)) {
-    _activePane = pane;
-    pane->setCurrentTab(target);
-  }
+  updateCentralPage();
   enterTab();
 }
 
@@ -609,10 +745,19 @@ void MainWindow::closeTab(ModelTab* tab) {
     return;
   }
   if (tab == _tab) {
-    // The neighbor to the right becomes current, else the one to the left, else the empty page.
-    activateTab(pane->neighborOf(tab));
+    // The neighbor to the right becomes current, else the one to the left, else the other pane's
+    // file, else the empty page.
+    ModelTab* next = pane->neighborOf(tab);
+    if (next == nullptr && isSplit()) {
+      next = otherPane(pane)->currentTab();
+    }
+    activateTab(next);
   }
   deleteTab(tab);
+  if (isSplit() && pane->count() == 0) {
+    unsplit(); // the other pane fills the area
+  }
+  updateCentralPage();
   updateActions();
   core::releaseFreedMemory();
 }
@@ -624,6 +769,8 @@ void MainWindow::closeAllTabs() {
       deleteTab(pane->tabAt(0));
     }
   }
+  unsplit();
+  updateCentralPage();
   updateActions();
   core::releaseFreedMemory();
 }
@@ -694,6 +841,9 @@ void MainWindow::showTabMenu(ModelTab* tab, const QPoint& globalPos) {
       ->setEnabled(pane->count() > 1);
   menu.addAction(tr("Close Tabs to the &Right"), this, [this, tab] { closeTabsToTheRightOf(tab); })
       ->setEnabled(index + 1 < pane->count());
+  menu.addSeparator();
+  menu.addAction(tr("&Move to Other Pane"), this, [this, tab] { moveToOtherPane(tab); })
+      ->setEnabled(isSplit() || pane->count() > 1);
   menu.addSeparator();
   const QString path = tab->path();
   menu.addAction(tr("Copy &Path"), this,
@@ -1143,6 +1293,22 @@ void MainWindow::createActions() {
   _previousTabAction->setShortcuts(
       {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageUp)});
   _previousTabAction->setStatusTip(tr("Show the previous open file's tab"));
+
+  // Two files side by side (docs/designs/side-by-side-views.md).
+  viewMenu->addSeparator();
+  _splitRightAction = viewMenu->addAction(tr("Split Ri&ght"), this, [this] { splitView(Qt::Horizontal); });
+  _splitRightAction->setStatusTip(tr("Show two open files side by side"));
+  _splitDownAction = viewMenu->addAction(tr("Split &Down"), this, [this] { splitView(Qt::Vertical); });
+  _splitDownAction->setStatusTip(tr("Show two open files, one above the other"));
+  _unsplitAction = viewMenu->addAction(tr("&Unsplit"), this, &MainWindow::unsplit);
+  _unsplitAction->setStatusTip(tr("Show one file at a time again"));
+  _moveToOtherPaneAction =
+      viewMenu->addAction(tr("&Move to Other Pane"), this, [this] { moveToOtherPane(_tab); });
+  _moveToOtherPaneAction->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Backslash));
+  _moveToOtherPaneAction->setStatusTip(tr("Move the current file to the other side"));
+  _otherPaneAction = viewMenu->addAction(tr("Oth&er Pane"), this, &MainWindow::showOtherPane);
+  _otherPaneAction->setShortcut(Qt::Key_F6);
+  _otherPaneAction->setStatusTip(tr("Make the other side's file current"));
 
   viewMenu->addSeparator();
   QMenu* panels = viewMenu->addMenu(tr("&Panels"));
@@ -2079,6 +2245,16 @@ void MainWindow::updateActions() {
     _closeAllAction->setEnabled(openTabCount() > 0);
     _nextTabAction->setEnabled(_activePane->count() > 1);
     _previousTabAction->setEnabled(_activePane->count() > 1);
+    // Ctrl+\ splits, and unsplits once split.
+    const bool split = isSplit();
+    const QKeySequence splitKey(Qt::CTRL | Qt::Key_Backslash);
+    _splitRightAction->setEnabled(!split && openTabCount() > 0);
+    _splitRightAction->setShortcut(split ? QKeySequence() : splitKey);
+    _splitDownAction->setEnabled(!split && openTabCount() > 0);
+    _unsplitAction->setEnabled(split);
+    _unsplitAction->setShortcut(split ? splitKey : QKeySequence());
+    _moveToOtherPaneAction->setEnabled(_tab != _emptyTab && (split || _activePane->count() > 1));
+    _otherPaneAction->setEnabled(split);
   }
   if (_compareAction != nullptr) {
     _compareAction->setEnabled(hasModel && !_tab->checks().comparisonJob);
@@ -2355,7 +2531,14 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
 }
 
 void MainWindow::dropEvent(QDropEvent* event) {
-  // Each model file opens in its own tab, in the order dropped.
+  // Each model file opens in its own tab, in the order dropped, in the pane dropped on.
+  for (QWidget* widget = childAt(event->position().toPoint()); widget != nullptr;
+       widget = widget->parentWidget()) {
+    if (auto* pane = qobject_cast<TabPane*>(widget)) {
+      activatePane(pane);
+      break;
+    }
+  }
   bool any = false;
   for (const QUrl& url : event->mimeData()->urls()) {
     if (url.isLocalFile() && isCadFile(url.toLocalFile())) {
