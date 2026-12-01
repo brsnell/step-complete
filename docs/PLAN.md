@@ -9,7 +9,7 @@ with serious measurement and PMI (Product Manufacturing Information) support.
 
 **Status:** M0–M4 are done; M5 (ship v1.0) is in progress, and v1.0.0 shipped for Windows and
 Linux on 2026-11-15. v1.1.0 (M6) shipped on 2026-11-22, v1.2.0 (M7) and v1.3.0 (M8,
-markup) on 2026-11-23, v1.4.0 (M9, exploded view and crash reports) v1.5.0 (M10, part colors) on 2026-11-26 v1.6.0 (M11, measuring with section views) and v1.7.0 (M12, several files in tabs) on 2026-11-30, see §7a. Open work is in
+markup) on 2026-11-23, v1.4.0 (M9, exploded view and crash reports) v1.5.0 (M10, part colors) on 2026-11-26 v1.6.0 (M11, measuring with section views) and v1.7.0 (M12, several files in tabs) on 2026-11-30, and v1.8.0 (M13, side-by-side views) on 2026-12-01, see §7a. Open work is in
 [TODOS.md](../TODOS.md).
 
 ---
@@ -439,7 +439,7 @@ Feedback from users can reorder what is left.
   between two files, tearing a tab off into its own window, and building a new model from
   instances of open models.
 
-### M13: v1.8: built, not released
+### M13: v1.8: ✅ shipped as v1.8.0 (2026-12-01)
 - ✅ **Side-by-side views**: two open files in two panes (View > Split Right / Split Down), the
   docks following the pane last clicked in, and View > Link Cameras to turn, pan and zoom both
   together ([design](designs/side-by-side-views.md)). Hands-on checks pending: moving a view
@@ -491,5 +491,5 @@ items in `TODOS.md` are unchanged.
 2. ✅ M0–M4; M5 mostly done (see §7).
 3. The remaining work (release checks, signing, reference-machine performance, deferred items) is
    tracked in [TODOS.md](../TODOS.md).
-4. M6 (v1.1), M7 (v1.2), M8 (v1.3), M9 (v1.4), M10 (v1.5), M11 (v1.6) and M12 (v1.7) shipped (§7a). Each next feature gets a design before it
+4. M6 (v1.1), M7 (v1.2), M8 (v1.3), M9 (v1.4), M10 (v1.5), M11 (v1.6), M12 (v1.7) and M13 (v1.8) shipped (§7a). Each next feature gets a design before it
    is built.
