@@ -208,6 +208,10 @@ Q_SIGNALS:
   // The viewport's selectionChanged, after the section and measure tools and before the markup
   // scene saw it: the window ignores a note pick's face selection first.
   void viewportSelectionChanged();
+  // A mouse press in the view, before the view or a tool handles it: the window makes this tab
+  // current first, so the press acts with the docks showing this file
+  // (docs/designs/side-by-side-views.md, decision 3).
+  void viewPressed();
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;

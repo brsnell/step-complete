@@ -14,8 +14,10 @@
 #include <BRepPrimAPI_MakeSphere.hxx>
 
 #include <QFile>
+#include <QHBoxLayout>
 #include <QImage>
 #include <QMainWindow>
+#include <QSignalSpy>
 #include <QTabWidget>
 #include <QVBoxLayout>
 #include <QtTest>
@@ -227,6 +229,51 @@ private Q_SLOTS:
   // buffers in the process, so this includes them), and whether closing tabs gives it back:
   // several rounds of opening and closing six tabs must not grow without bound.
   void memoryPerViewport_data() { tabsShowTheirOwnModel_data(); }
+
+  // Linked cameras (docs/designs/side-by-side-views.md): a view reports its camera moving once
+  // the frame showing it is drawn, and does not report a camera it took from a linked view.
+  void cameraChangedReportsMovesButNotFollowedCameras() {
+    QMainWindow window;
+    auto* central = new QWidget(&window);
+    auto* layout = new QHBoxLayout(central);
+    auto* first = new OcctViewport(central);
+    auto* second = new OcctViewport(central);
+    layout->addWidget(first);
+    layout->addWidget(second);
+    window.setCentralWidget(central);
+    window.resize(800, 400);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QTRY_VERIFY(first->isGlReady() && second->isGlReady());
+    showPart(first, redBox());
+    showPart(second, greenSphere());
+    QTest::qWait(100);
+
+    QSignalSpy firstMoved(first, &OcctViewport::cameraChanged);
+    QSignalSpy secondMoved(second, &OcctViewport::cameraChanged);
+
+    // A standard view moves the camera.
+    first->setStandardView(V3d_Zpos);
+    QTRY_COMPARE(firstMoved.count(), 1);
+
+    // A redraw without a move is not a change.
+    first->invalidateScene();
+    QTest::qWait(100);
+    QCOMPARE(firstMoved.count(), 1);
+
+    // A camera taken from a linked view is not reported back.
+    second->followCamera(first->cameraState());
+    QTest::qWait(100);
+    QCOMPARE(secondMoved.count(), 0);
+    QVERIFY(second->cameraState().approximatelyEquals(first->cameraState()));
+
+    // A camera set on purpose (a saved view) is reported.
+    sc::render::CameraState zoomedOut = first->cameraState();
+    zoomedOut.scale *= 2.0;
+    first->setCameraState(zoomedOut);
+    QTRY_COMPARE(firstMoved.count(), 2);
+    QVERIFY(!second->cameraState().approximatelyEquals(first->cameraState()));
+  }
 
   void memoryPerViewport() {
     QFETCH(bool, sharedDriver);

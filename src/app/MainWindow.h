@@ -32,8 +32,8 @@ class QModelIndex;
 class QListWidget;
 class QMenu;
 class QProgressDialog;
+class QSplitter;
 class QStackedWidget;
-class QTabWidget;
 class QTimer;
 class QTreeView;
 
@@ -52,6 +52,7 @@ namespace sc::app {
 
 class AssemblyFilterProxy;
 class AssemblyTreeModel;
+class CameraLink;
 class ImportJob;
 class MarkupPanel;
 class MeasurementsPanel;
@@ -67,6 +68,7 @@ class ThicknessPanel;
 class ExplodePanel;
 class PmiPanel;
 class SectionPanel;
+class TabPane;
 struct ViewPreferences;
 class PropertiesPanel;
 
@@ -85,6 +87,24 @@ public:
   // without a model) when none is open. Never null.
   ModelTab* currentTab() const { return _tab; }
   int openTabCount() const;
+
+  // --- Side-by-side views (docs/designs/side-by-side-views.md) --------------------------
+  // View > Split Right / Split Down: a second pane, holding the current file when the pane has
+  // others (else empty and active, for the next Open). Does nothing when split or nothing is open.
+  void splitView(Qt::Orientation orientation);
+  // View > Unsplit: one pane again, the active pane's tabs first.
+  void unsplit();
+  bool isSplit() const { return _paneB != nullptr; }
+  // The pane whose current file the docks show.
+  TabPane* activePane() const { return _activePane; }
+  // Makes the pane active: its current file (or, while it is empty, no file) is what the docks show.
+  void activatePane(TabPane* pane);
+  // Move to Other Pane: splits first when needed; the moved file becomes current.
+  void moveToOtherPane(ModelTab* tab);
+  void showOtherPane(); // View > Other Pane (F6)
+  // View > Link Cameras: while split, the two shown views turn, pan and zoom together.
+  void setCamerasLinked(bool linked);
+  bool areCamerasLinked() const;
 
   // Exports the visible (or selected) parts in the background, with a progress dialog: what
   // File > Export Geometry does once its dialogs are answered. 'path' is the file, or the folder
@@ -172,7 +192,6 @@ public:
   int importMarkupFrom(const QString& path, QString* error = nullptr);
 
 protected:
-  bool eventFilter(QObject* watched, QEvent* event) override;
   void dragEnterEvent(QDragEnterEvent* event) override;
   void dropEvent(QDropEvent* event) override;
 
@@ -183,6 +202,19 @@ private:
 
   // --- Tabs ---------------------------------------------------------------------
   std::vector<ModelTab*> allTabs() const; // the empty page first
+  // The panes of the 3D area (docs/designs/side-by-side-views.md), and the one holding 'tab'
+  // (null for the empty page).
+  std::vector<TabPane*> panes() const;
+  TabPane* paneOf(ModelTab* tab) const;
+  TabPane* otherPane(TabPane* pane) const; // null while not split
+  TabPane* createPane(const QString& tabsObjectName);
+  void createSecondPane(Qt::Orientation orientation);
+  void setActivePane(TabPane* pane); // and its accent
+  void moveTab(ModelTab* tab, TabPane* to);
+  void updateCentralPage(); // the empty page, or the panes
+  // Links the two shown views while Link Cameras is on; a view newly shown takes the camera of
+  // the view it is linked to.
+  void updateCameraLink();
   ModelTab* tabForPath(const QString& path) const;
   // A tab for a new model: connected, with the window's preferences, units and style.
   ModelTab* createTab();
@@ -203,9 +235,10 @@ private:
   void closeAllTabs();
   void closeOtherTabs(ModelTab* keep);
   void closeTabsToTheRightOf(ModelTab* tab);
-  void showTabMenu(const QPoint& pos); // on the tab bar: close, copy the path, show in folder
-  void deleteTab(ModelTab* tab);       // disconnects, removes and deletes; never the current tab
-  void showNeighborTab(int step);      // +1 next, -1 previous, wrapping around
+  // On a tab: close, copy the path, show in folder.
+  void showTabMenu(ModelTab* tab, const QPoint& globalPos);
+  void deleteTab(ModelTab* tab);  // disconnects, removes and deletes; never the current tab
+  void showNeighborTab(int step); // +1 next, -1 previous, wrapping around
   void openNextQueuedFile();
   // Shows the tab's assembly tree in the Assembly dock (a no-op if it already does).
   void showTreeOf(ModelTab* tab);
@@ -405,8 +438,18 @@ private:
   // while no file is open, so never null.
   ModelTab* _tab = nullptr;
   ModelTab* _emptyTab = nullptr;
-  QTabWidget* _tabs = nullptr;      // one tab per open file
-  QStackedWidget* _pages = nullptr; // the empty page or the tabs
+  QSplitter* _panes = nullptr;    // the panes of the 3D area, one tab per open file
+  TabPane* _paneA = nullptr;      // the first pane, always there
+  TabPane* _paneB = nullptr;      // the second pane, while split
+  TabPane* _activePane = nullptr; // the pane whose current file the docks show
+  QAction* _splitRightAction = nullptr;
+  QAction* _splitDownAction = nullptr;
+  QAction* _unsplitAction = nullptr;
+  QAction* _moveToOtherPaneAction = nullptr;
+  QAction* _otherPaneAction = nullptr;
+  QAction* _linkCamerasAction = nullptr;
+  CameraLink* _cameraLink = nullptr;
+  QStackedWidget* _pages = nullptr; // the empty page or the panes
   QStringList _openQueue;           // files waiting for the import in progress
   QAction* _closeAllAction = nullptr;
   QAction* _nextTabAction = nullptr;

@@ -325,9 +325,6 @@ void OcctViewport::initializeGL() {
 
   collectGlInfo(glCtx->VersionMajor(), glCtx->VersionMinor());
   _glReady = true;
-  if (std::exchange(_fitAllPending, false)) {
-    _view->FitAll(0.01, false);
-  }
   Q_EMIT glInitialized(true, _glSummary);
 }
 
@@ -374,19 +371,35 @@ void OcctViewport::paintGL() {
     return;
   }
 
-  OccHandle<Aspect_NeutralWindow> window = OccHandle<Aspect_NeutralWindow>::DownCast(_view->Window());
-  NCollection_Vec2<int> oldSize;
-  window->Size(oldSize.x(), oldSize.y());
-  const NCollection_Vec2<int> newSize = fbo->GetVPSize();
-  if (newSize != oldSize) {
-    window->SetSize(newSize.x(), newSize.y());
-    _view->MustBeResized();
-    _view->Invalidate();
+  syncViewSize(fbo->GetVPSize());
+  // A fit asked for before the view existed waits for its first frame: by then the widget has
+  // its laid-out size (at initializeGL it may still have a default one, and a later resize keeps
+  // the scale, so the model would be drawn too large or too small).
+  if (std::exchange(_fitAllPending, false)) {
+    _view->FitAll(0.01, false);
   }
 
   _view->InvalidateImmediate();
   FlushViewEvents(_context, _view, true);
   updateOverlayPosition(); // the camera may have moved
+
+  const CameraState camera = cameraState();
+  const bool changed = _reportedCamera && !_reportedCamera->approximatelyEquals(camera);
+  _reportedCamera = camera;
+  if (changed) {
+    Q_EMIT cameraChanged();
+  }
+}
+
+bool CameraState::approximatelyEquals(const CameraState& other) const {
+  const double size =
+      std::max({1e-9, eye.Distance(center), other.eye.Distance(other.center), scale, other.scale});
+  const double tolerance = size * 1e-9;
+  constexpr double AngleTolerance = 1e-9;
+  return perspective == other.perspective && eye.Distance(other.eye) <= tolerance &&
+         center.Distance(other.center) <= tolerance && up.Angle(other.up) <= AngleTolerance &&
+         std::abs(scale - other.scale) <= tolerance &&
+         std::abs(fieldOfView - other.fieldOfView) <= AngleTolerance;
 }
 
 OverlayWidget::OverlayWidget(QWidget* parent) : QWidget(parent) {
@@ -612,12 +625,36 @@ void OcctViewport::fitAll() {
     _fitAllPending = true;
     return;
   }
+  syncViewSize(widgetPixelSize());
   _view->FitAll(0.01, false);
   update();
 }
 
+NCollection_Vec2<int> OcctViewport::widgetPixelSize() const {
+  const qreal dpr = devicePixelRatioF();
+  return NCollection_Vec2<int>(static_cast<int>(std::lround(width() * dpr)),
+                               static_cast<int>(std::lround(height() * dpr)));
+}
+
+void OcctViewport::syncViewSize(const NCollection_Vec2<int>& pixels) {
+  auto window = OccHandle<Aspect_NeutralWindow>::DownCast(_view->Window());
+  if (window.IsNull() || pixels.x() <= 0 || pixels.y() <= 0) {
+    return;
+  }
+  NCollection_Vec2<int> oldSize;
+  window->Size(oldSize.x(), oldSize.y());
+  if (pixels != oldSize) {
+    window->SetSize(pixels.x(), pixels.y());
+    _view->MustBeResized();
+    _view->Invalidate();
+  }
+}
+
 void OcctViewport::setStandardView(V3d_TypeOfOrientation orientation) {
   _view->SetProj(orientation, false);
+  if (_glReady) {
+    syncViewSize(widgetPixelSize());
+  }
   _view->FitAll(0.01, false);
   update();
 }
@@ -663,7 +700,15 @@ void OcctViewport::setCameraState(const CameraState& state) {
     camera->SetScale(state.scale);
   }
   _view->AutoZFit();
+  _fitAllPending = false; // a camera asked for replaces a fit still waiting for the first frame
   invalidateScene();
+}
+
+void OcctViewport::followCamera(const CameraState& state) {
+  setCameraState(state);
+  _reportedCamera = cameraState();
+  setNavigating(true);
+  _navigationEnd.start(); // full detail again once the other view stops moving
 }
 
 void OcctViewport::setMsaaSamples(int samples) {

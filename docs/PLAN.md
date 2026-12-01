@@ -439,6 +439,13 @@ Feedback from users can reorder what is left.
   between two files, tearing a tab off into its own window, and building a new model from
   instances of open models.
 
+### M13: v1.8: built, not released
+- ✅ **Side-by-side views**: two open files in two panes (View > Split Right / Split Down), the
+  docks following the pane last clicked in, and View > Link Cameras to turn, pan and zoom both
+  together ([design](designs/side-by-side-views.md)). Hands-on checks pending: moving a view
+  between panes on Windows and macOS, and two views redrawing on the reference machine.
+- Two views of one file, and measuring between two files, keep their own entries in `TODOS.md`.
+
 ### Candidates, not scheduled
 Seen in other viewers. Waiting on user demand: 3D mouse (3Dconnexion) support. The other deferred
 items in `TODOS.md` are unchanged.

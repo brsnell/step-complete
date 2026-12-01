@@ -74,6 +74,9 @@ struct CameraState {
   bool perspective = false;
   double scale = 1.0;        // orthographic: height of the view in model units (mm)
   double fieldOfView = 45.0; // perspective: vertical angle in degrees
+
+  // The same camera up to rounding: distances within a billionth of the view's size.
+  bool approximatelyEquals(const CameraState& other) const;
 };
 
 class OcctViewport : public QOpenGLWidget, public AIS_ViewController {
@@ -109,7 +112,7 @@ public:
   // (hover highlight), which is what keeps hovering cheap on large models.
   void invalidateScene();
 
-  // Fits the camera to the scene; before the first initializeGL, as soon as it has run.
+  // Fits the camera to the scene; before the first initializeGL, on the first frame after it.
   void fitAll();
   void setStandardView(V3d_TypeOfOrientation orientation);
   void setPerspective(bool enabled);
@@ -117,6 +120,9 @@ public:
   // The camera now, and back to a stored one (saved views). No-ops before OpenGL is ready.
   CameraState cameraState() const;
   void setCameraState(const CameraState& state);
+  // Takes a linked view's camera (docs/designs/side-by-side-views.md): as setCameraState, but
+  // not reported back as cameraChanged, and with small parts skipped while it keeps moving.
+  void followCamera(const CameraState& state);
   void setMsaaSamples(int samples);
   int msaaSamples() const;
   void setShowFrameRate(bool enabled);
@@ -172,6 +178,9 @@ Q_SIGNALS:
   // The widget's device pixel ratio changed (moved to a screen with other scaling).
   // Queued: presentations sized in device pixels can be rebuilt outside painting.
   void devicePixelRatioChanged();
+  // The camera moved (orbit, pan, zoom, a fit, a standard or saved view, the projection), seen
+  // when the frame showing it is drawn. Not for followCamera, nor for the view's first frame.
+  void cameraChanged();
 
 protected:
   bool event(QEvent* event) override;
@@ -194,6 +203,11 @@ protected:
 
 private:
   void updateOverlayPosition();
+  // The widget's size in device pixels, and telling OCCT's window about a new size. paintGL
+  // does it every frame; a fit does it first, since the widget may have been resized since the
+  // last frame and the fit needs the right aspect ratio.
+  NCollection_Vec2<int> widgetPixelSize() const;
+  void syncViewSize(const NCollection_Vec2<int>& pixels);
   void resizeEvent(QResizeEvent* event) override;
   // While the camera moves, parts smaller than a few pixels are skipped so orbiting
   // big assemblies stays fluid on old GPUs; full detail returns when it stops.
@@ -218,7 +232,7 @@ private:
   QString _glInfo;
   QString _glSummary;
   bool _glReady = false;
-  bool _fitAllPending = false; // fitAll before the view had a window
+  bool _fitAllPending = false; // fitAll before the view had a window: done on its first frame
   bool _glFailed = false;
   qreal _lastDpr = 0.0; // 0 until the first check
 
@@ -231,6 +245,7 @@ private:
   // Small-object culling while the camera moves (see setNavigating).
   bool _navigating = false;
   QTimer _navigationEnd;
+  std::optional<CameraState> _reportedCamera; // the camera cameraChanged last stood for
   NCollection_Vec2<int> _dragStart;
   std::optional<OverlayMarker> _overlay;
   OverlayWidget* _overlayWidget = nullptr;
