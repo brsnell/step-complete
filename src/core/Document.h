@@ -46,6 +46,11 @@ public:
   std::optional<LengthUnit> fileUnit() const { return _fileUnit; }
   void setFileUnit(std::string name, std::optional<LengthUnit> unit);
 
+  // The STEP header's originating_system ("STEP Complete 2.0.0" for a file the assembly editor
+  // wrote); empty for other formats or when the header has none.
+  const std::string& originatingSystem() const { return _originatingSystem; }
+  void setOriginatingSystem(std::string system) { _originatingSystem = std::move(system); }
+
   // Saved-view cameras read from the STEP file, in file order (empty for other sources).
   const std::vector<StepCamera>& cameras() const { return _cameras; }
   void setCameras(std::vector<StepCamera> cameras) { _cameras = std::move(cameras); }
@@ -56,6 +61,7 @@ private:
   FileFormat _format = FileFormat::Unknown;
   std::string _fileUnitName;
   std::optional<LengthUnit> _fileUnit;
+  std::string _originatingSystem;
   std::vector<StepCamera> _cameras;
 };
 

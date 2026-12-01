@@ -22,6 +22,8 @@ add_library(sc_core STATIC
   DocumentCache.cpp
   AssemblyIndex.h
   AssemblyIndex.cpp
+  AssemblyEditor.h
+  AssemblyEditor.cpp
   Measure.h
   Measure.cpp
   Measurement.h

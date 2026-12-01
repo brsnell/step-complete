@@ -36,7 +36,7 @@ namespace fs = std::filesystem;
 namespace {
 
 // Bump when the entry layout or what is stored in it changes.
-constexpr int CacheFormatVersion = 1;
+constexpr int CacheFormatVersion = 2; // 2: the STEP header's originating system
 constexpr const char* MetaMagic = "SCMETA";
 
 // --- Hashing --------------------------------------------------------------------
@@ -192,6 +192,7 @@ void writeMeta(std::ostream& os, const Document& document, const std::vector<Imp
   writer.s(document.sourcePath());
   writer.s(document.fileUnitName());
   writer.i(document.fileUnit() ? static_cast<int>(*document.fileUnit()) : -1);
+  writer.s(document.originatingSystem());
   writer.i(rootCount);
   writer.i(uniqueParts);
   writer.i(static_cast<long long>(document.cameras().size()));
@@ -236,6 +237,7 @@ bool readMeta(std::istream& is, Document& document, std::vector<ImportMessage>& 
   }
   document.setFileUnit(std::move(unitName),
                        unit >= 0 ? std::optional<LengthUnit>(static_cast<LengthUnit>(unit)) : std::nullopt);
+  document.setOriginatingSystem(reader.s());
   rootCount = static_cast<int>(reader.i());
   uniqueParts = static_cast<int>(reader.i());
 

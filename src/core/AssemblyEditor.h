@@ -1,0 +1,115 @@
+#pragma once
+
+#include "core/AssemblyIndex.h"
+#include "core/Document.h"
+#include "core/StepImporter.h"
+#include "core/Units.h"
+
+#include <TDF_Label.hxx>
+#include <gp_Trsf.hxx>
+
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+class XCAFDoc_ShapeTool;
+
+namespace sc::core {
+
+// Where add() puts a copied instance (docs/designs/assembly-editor.md, decision 4).
+enum class AddPlacement {
+  AsInSource, // at its world placement in the source model
+  AtOrigin,   // in the part's own coordinates
+};
+
+struct SaveResult {
+  bool ok = false;
+  std::string error; // set when !ok
+};
+
+// An assembly being built from instances of open models (docs/designs/assembly-editor.md).
+//
+// Owns an editable XCAF document with one root assembly. Every edit is one OCAF transaction, so
+// undo() and redo() step through them. After each change the editor publishes a snapshot: an
+// AssemblyIndex over a copy of the document (the geometry is shared, not copied), which never
+// changes afterwards, so viewers and background jobs can keep reading it while the next edit is
+// made. The snapshot reports the editor's own ids (pathId, prototypeId), which stay the same from
+// one edit to the next; edits take those ids.
+//
+// GUI thread only; save() may run on another thread, since it writes from a snapshot.
+class AssemblyEditor {
+public:
+  static constexpr int UndoLimit = 100;
+
+  explicit AssemblyEditor(const std::string& rootName);
+  ~AssemblyEditor();
+
+  AssemblyEditor(const AssemblyEditor&) = delete;
+  AssemblyEditor& operator=(const AssemblyEditor&) = delete;
+
+  // The value written to a saved file's STEP header ("STEP Complete 2.0.0").
+  static std::string originatingSystem();
+  // The document was read from a STEP file the editor saved (decision 1).
+  static bool isOwnFile(const Document& document);
+  // An editor holding a copy of 'model', a file the editor saved: null unless isOwnFile and the
+  // model has one root assembly. The source document is not changed.
+  static std::unique_ptr<AssemblyEditor> reopen(const AssemblyIndex& model);
+
+  const std::shared_ptr<const AssemblyIndex>& snapshot() const { return _snapshot; }
+  std::string rootPathId() const;
+
+  // --- Edits: each is one undo step; false (or nothing created) when nothing changed -----------
+
+  // Copies 'nodes' of 'source' into the assembly 'parentPathId' (the root or a sub-assembly).
+  // A definition copied before from the same source is reused. Returns the new instances' ids.
+  std::vector<std::string> add(const AssemblyIndex& source, const std::vector<NodeId>& nodes,
+                               const std::string& parentPathId,
+                               AddPlacement placement = AddPlacement::AsInSource);
+  // Removes instances, and definitions no instance uses any more.
+  bool remove(const std::vector<std::string>& pathIds);
+  // Adds a copy of each instance beside it, at the same place. Returns the copies' ids.
+  std::vector<std::string> duplicate(const std::vector<std::string>& pathIds);
+  // Sets an instance's placement in its parent assembly.
+  bool setLocation(const std::string& pathId, const gp_Trsf& local);
+  // Moves instances by a world transform (applied after their current world placement).
+  bool transform(const std::vector<std::string>& pathIds, const gp_Trsf& world);
+
+  bool canUndo() const;
+  bool canRedo() const;
+  bool undo();
+  bool redo();
+
+  // Writes the current snapshot as STEP (see saveAssembly).
+  SaveResult save(const std::string& utf8Path, LengthUnit unit, const ProgressCallback& progress = {}) const;
+
+private:
+  struct SourceCopies;
+
+  template <typename Change>
+  bool edit(Change&& change);
+  void removeOrphans();
+  void refresh();
+  NodeId liveNode(const std::string& pathId) const;
+  // The selected instances that can be edited: known, not the root, not inside another of them,
+  // and one per component label (two paths through a shared definition are one component).
+  std::vector<NodeId> editableInstances(const std::vector<std::string>& pathIds) const;
+  SourceCopies& copiesFor(const DocumentPtr& source);
+
+  DocumentPtr _document;
+  OccHandle<XCAFDoc_ShapeTool> _shapes;
+  TDF_Label _root;
+  std::unique_ptr<AssemblyIndex> _live; // over _document, for resolving ids
+  std::unordered_map<std::string, NodeId> _liveIds;
+  std::shared_ptr<const AssemblyIndex> _snapshot;
+  std::vector<std::unique_ptr<SourceCopies>> _copies;
+};
+
+// Writes an editor snapshot as STEP AP214 with names, colors, layers and materials, in 'unit'
+// (millimetres, centimetres, metres, inches or feet), with STEP Complete as the originating
+// system. The file is written beside the target under a temporary name and then renamed over
+// it, so a failed save leaves the old file. Takes xcafMutex (OCCT's writer settings are global).
+SaveResult saveAssembly(const AssemblyIndex& snapshot, const std::string& utf8Path, LengthUnit unit,
+                        const ProgressCallback& progress = {});
+
+} // namespace sc::core

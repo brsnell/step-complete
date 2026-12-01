@@ -7,6 +7,7 @@
 #include "core/OccHandle.h"
 #include "core/ProgressBridge.h"
 
+#include <APIHeaderSection_MakeHeader.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Builder.hxx>
 #include <IFSelect_ReturnStatus.hxx>
@@ -37,6 +38,7 @@
 #include <StepBasic_SiUnit.hxx>
 #include <StepBasic_SiUnitName.hxx>
 #include <StepBasic_Unit.hxx>
+#include <StepData_StepModel.hxx>
 #include <StepGeom_Axis2Placement3d.hxx>
 #include <StepGeom_BSplineCurve.hxx>
 #include <StepGeom_BSplineSurface.hxx>
@@ -765,6 +767,16 @@ ImportResult importModel(const std::string& utf8Path, const ImportOptions& optio
       if (!lengthUnits.IsEmpty()) {
         const std::string unitName = lengthUnits.First().ToCString();
         document->setFileUnit(unitName, lengthUnitFromStepName(unitName));
+      }
+
+      {
+        const APIHeaderSection_MakeHeader header(
+            OccHandle<StepData_StepModel>::DownCast(reader.Reader().Model()));
+        const OccHandle<TCollection_HAsciiString> system =
+            header.IsDone() ? header.OriginatingSystem() : nullptr;
+        if (!system.IsNull()) {
+          document->setOriginatingSystem(system->ToCString());
+        }
       }
 
       // Saved-view cameras: lengths in the file's unit, converted like the geometry.

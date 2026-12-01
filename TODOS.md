@@ -192,7 +192,7 @@ what the tabs work must keep possible for each.
 
 **Why:** Users want to lay out assemblies from existing parts without a full CAD package.
 
-**Update 2026-12-01:** design drafted ([assembly-editor.md](docs/designs/assembly-editor.md)), awaiting approval. Scope: new assemblies only, numeric, gizmo and mate placement, sub-assemblies, undo, patterns.
+**Update 2026-12-01:** design approved ([assembly-editor.md](docs/designs/assembly-editor.md)), to ship as v2.0.0. Scope: new assemblies only, numeric, gizmo and mate placement, sub-assemblies, undo, patterns. Phase 1 (the core editor and STEP saving, no UI yet) is built; Phase 2 (assembly tabs) is next.
 
 **Context:** Turns the viewer into an editor: untitled and modified tabs, save prompts, and a scene and assembly index that change after load. Largest of these; needs its own design. Saving STEP must not hand OCCT a hidden component instance: `STEPCAFControl_Writer` crashes in `writeColors` on one (OCCT 7.6 and still 8.0.1, checked 2026-12-01; see `tests/support/TestModels.h`).
 

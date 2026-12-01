@@ -1,6 +1,6 @@
 # Assembly editor
 
-Status: DRAFT (2026-12-01), awaiting approval
+Status: APPROVED (2026-12-01); Phase 1 built
 
 ## What
 
@@ -34,7 +34,7 @@ assemblies built in the editor.
   - **Sub-assemblies** (group, ungroup, rename, reparent and reorder in the Assembly tree).
   - **Undo/redo** for every edit.
   - **Pattern copies** (linear and circular).
-  - Saving as STEP (AP214), in millimetres or inches.
+  - Saving as STEP (AP214; AP242 when a part is a mesh, decision 11), in millimetres or inches.
 - **Out (Later, at the end):** editing an opened file in place, persistent mates (constraints
   a solver keeps), editing geometry, copying PMI, autosave and recovery, AP242 output.
 
@@ -52,14 +52,18 @@ assemblies built in the editor.
 2. **One editable document per assembly tab.** `core::AssemblyEditor` (new, OCCT only) owns a
    fresh XCAF document with one root assembly named after the tab ("Assembly 1"), and makes
    every change through `XCAFDoc_ShapeTool` and `XCAFDoc_Editor`. After each edit it publishes a
-   new immutable `AssemblyIndex` snapshot. The rest of the app keeps its read-only
+   new immutable `AssemblyIndex` snapshot: an index over a **copy** of the document. Checks and
+   exports read their model's document on worker threads, so a snapshot cannot share the
+   document the next edit changes. The copy is of labels only: the shapes, and their meshes,
+   are shared (`XCAFDoc_Editor::CloneShapeLabel` keeps the `TShape`s). The rest of the app keeps its read-only
    `std::shared_ptr<const AssemblyIndex>`, so panels, checks, export and measuring need no
    editing mode. A check whose `checkedIndex` is an older snapshot shows its result as out of
    date (`Check Again`), as when a file is reloaded.
 3. **Copying keeps instancing, names, colors, layers and materials.** `XCAFDoc_Editor::Extract`
    copies a part or sub-assembly definition, with its attributes, into the editor's document.
    The editor maps each source definition (source document, prototype label) to the copy it
-   made, so adding the same bolt twice gives two instances of one definition, not two
+   made (an assembly is copied component by component, so its parts are looked up in that map
+   too), so adding the same bolt twice gives two instances of one definition, not two
    definitions. Instances hidden in the source file are copied **visible**, because hiding is
    view state here (decision 12).
    - **Not copied:** PMI (its annotations reference the source file's shapes and views), saved
@@ -69,7 +73,9 @@ assemblies built in the editor.
    can be moved straight away. **Insert at Origin** (in the Add menu) uses the part's own
    coordinates instead.
 5. **Identity across edits.** Node ids change when the structure changes, so the editor and the
-   UI refer to instances by `pathId` (XCAF label entries, which OCAF never reuses). The
+   UI refer to instances by `pathId` (XCAF label entries, which OCAF never reuses: a label
+   emptied by an undo keeps its tag). A snapshot's copied labels have entries of their own, so
+   it reports the editor's ids instead (`AssemblyIndex::Identity`). The
    selection, the tree's expanded rows and the gizmo's target survive an edit through pathIds,
    as saved views already do.
 6. **Editing a shared definition.** A sub-assembly used twice is one definition in STEP, so
@@ -84,10 +90,12 @@ assemblies built in the editor.
    Move Bolt M6"), the shortcuts (`Ctrl+Z`, `Ctrl+Shift+Z`, `Ctrl+Y` on Windows) and the
    clean state (decision 10). A gizmo drag or a typed value is one command, merged while the
    same field is edited (`QUndoCommand::mergeWith`). The undo limit is 100 steps.
-   - **Spike first (Phase 1):** confirm that OCAF undo restores `XCAFDoc_ShapeTool`'s
-     assemblies after `Extract`, `AddComponent` and `RemoveComponent` (its caches may need
-     `UpdateAssemblies`). Fallback: commands that store their own inverse (remove ↔ re-add the
-     component with its label entry, old ↔ new location).
+   - **Spike (Phase 1, done):** OCAF undo and redo restore copies, moves and removals,
+     the assembly compounds included; the fallback (commands storing their own inverse) is not
+     needed. Two facts it turned up: `XCAFDoc_ShapeTool::SetLocation` composes the given
+     location *before* the current one (new = given · old), so setting a placement hands it the
+     difference; and a definition whose last instance is removed becomes a free shape, which
+     would be saved as a second root, so each edit removes orphaned definitions.
 8. **Placement.**
    - **Numeric, in a new Placement dock.** It shows the selected instance's position (X, Y, Z
      in the display unit) and rotation (three angles about fixed X, Y, Z, in degrees), relative
@@ -129,7 +137,14 @@ assemblies built in the editor.
     state clears the `*`.
 11. **Saving.** **Save** (`Ctrl+S`) and **Save As** (`Ctrl+Shift+S`) write STEP AP214 with
     names, colors, layers and materials through `STEPCAFControl_Writer` on a worker thread
-    (`SaveJob`, like `ExportJob`), behind a modal progress dialog. The unit is millimetres or
+    (`SaveJob`, like `ExportJob`), behind a modal progress dialog. It writes a snapshot, so
+    editing can go on meanwhile. The writer's settings go in a `DESTEP_Parameters`, not OCCT's
+    global statics.
+    - **A part read from a mesh file** (STL, OBJ, glTF) has faces holding only triangles, which
+      AP214 cannot represent: the part would be saved empty. An assembly with such a part is
+      saved as **AP242** with tessellated geometry (`TRIANGULATED_SURFACE_SET`), which our
+      importer reads back. Converting the triangles to a faceted B-rep was rejected: one STEP
+      face per triangle makes a 100k-triangle mesh a file of about 100 MB. The unit is millimetres or
     inches (Save As dialog; remembered as `assemblyEditor/unit`). The file is written to a
     temporary name beside the target and renamed, so a failed save leaves the old file. The
     header's `originating_system` reads "STEP Complete <version>", which decision 1 reads to
@@ -170,20 +185,22 @@ assemblies built in the editor.
 
 OCCT only, no Qt. Owns the editable `Document` and the source-definition map.
 
+Phase 1's interface (later phases add the rest of the edits below):
+
 ```cpp
 class AssemblyEditor {
 public:
-  explicit AssemblyEditor(std::string rootName);       // a new, empty assembly
-  static std::optional<AssemblyEditor> reopen(DocumentPtr document); // a file we wrote
-  std::shared_ptr<const AssemblyIndex> snapshot() const; // rebuilt after each edit
+  explicit AssemblyEditor(const std::string& rootName);  // a new, empty assembly
+  static std::unique_ptr<AssemblyEditor> reopen(const AssemblyIndex& model); // a file we wrote
+  const std::shared_ptr<const AssemblyIndex>& snapshot() const; // replaced after each edit
 
   // Each edit is one OCAF transaction; the returned pathIds name what it created.
   std::vector<std::string> add(const AssemblyIndex& source, const std::vector<NodeId>& nodes,
                                const std::string& parentPathId, AddPlacement placement);
-  void remove(const std::vector<std::string>& pathIds);
+  bool remove(const std::vector<std::string>& pathIds);
   std::vector<std::string> duplicate(const std::vector<std::string>& pathIds);
-  void setLocation(const std::string& pathId, const gp_Trsf& local);
-  void transform(const std::vector<std::string>& pathIds, const gp_Trsf& world); // relative
+  bool setLocation(const std::string& pathId, const gp_Trsf& local);
+  bool transform(const std::vector<std::string>& pathIds, const gp_Trsf& world); // relative
   std::string group(const std::vector<std::string>& pathIds, const std::string& name);
   void ungroup(const std::string& pathId);
   void reparent(const std::vector<std::string>& pathIds, const std::string& parentPathId, int row);
@@ -193,10 +210,14 @@ public:
   std::vector<std::string> pattern(const std::string& pathId, const PatternSpec& spec);
 
   bool canUndo() const; bool canRedo() const;
-  void undo(); void redo();
+  bool undo(); bool redo();
 
-  SaveResult save(const std::string& utf8Path, LengthUnit unit, const ProgressBridge& progress) const;
+  SaveResult save(const std::string& utf8Path, LengthUnit unit, const ProgressCallback& progress = {}) const;
 };
+
+// What save() calls, from any thread: writes a snapshot.
+SaveResult saveAssembly(const AssemblyIndex& snapshot, const std::string& utf8Path, LengthUnit unit,
+                        const ProgressCallback& progress = {});
 ```
 
 Geometry helpers live in `src/core/Mate.{h,cpp}` (`mateTransform(movingPick, targetPick,
@@ -231,13 +252,21 @@ instance's presentation (the gizmo's live drag uses it).
 Each phase is one PR, green on CI. The editor stays behind File > New Assembly, so `main` can
 ship between phases. It is not announced until Phase 7.
 
-### Phase 1: core editor and saving
+### Phase 1: core editor and saving (done 2026-12-01)
 
-`AssemblyEditor` with add (with definition reuse), remove, duplicate, setLocation, transform,
-undo/redo, snapshot and save, plus the OCAF undo spike (decision 7). GoogleTest: build an
-assembly from the fixture model, save it, re-import it, and compare structure, names, colors,
-placements and volumes; check that undo and redo restore each edit; check that a hidden source
-instance saves without a crash; check that the header mark round-trips.
+`core::AssemblyEditor` (`src/core/AssemblyEditor.{h,cpp}`): add (with definition reuse),
+remove (with orphaned definitions), duplicate, setLocation, transform, undo/redo, snapshots, and
+`saveAssembly`; the OCAF undo spike's findings are under decision 7, the mesh finding under
+decision 11. `AssemblyIndex` takes an `Identity` (the editor's ids for a snapshot). The STEP
+importer records the header's originating system on `Document`, and the open-file cache stores
+it (cache format 2; older entries are re-imported once). No user-visible change yet.
+
+Tests (`tests/core/test_assembly_editor.cpp`, 32): the fixture's names, colors, attributes,
+placements and volumes after adding; definition reuse; hidden source instances; ids and old
+snapshots unchanged across edits; orphan removal; world moves inside a rotated sub-assembly; undo
+and redo through every kind of edit; save and reopen; inches; a failed save leaving the old file;
+an STL part (AP242); and, with `SC_TEST_DATA_DIR`, the ten downloaded models (AP203, AP214 and the
+NIST AP242 files) copied, saved and read back with the same structure and extents.
 
 ### Phase 2: assembly tabs
 
@@ -256,7 +285,7 @@ reopening files we wrote, and the scene variant that keeps prototypes.
 
 `docs/user-guide.md` (a "Building an assembly" chapter, the menus, the shortcut table), the
 README, `docs/PLAN.md` (§1's non-goal and a new milestone), `TODOS.md`, and `CHANGELOG.md`. Release
-as **v2.0.0**: the viewer becomes an editor, and STEP writing is new (the maintainer decides).
+as **v2.0.0** (decided 2026-12-01): the viewer becomes an editor, and STEP writing is new.
 
 ## Tests
 
@@ -280,14 +309,17 @@ as **v2.0.0**: the viewer becomes an editor, and STEP writing is new (the mainta
 ## Risks
 
 - **OCCT's STEP writer.** Its crash on hidden instances is known (decision 12 avoids it); there
-  may be others on unusual source files (assemblies with no shape, meshes from STL or OBJ, which
-  are written as faceted B-reps). Phase 1's round-trip tests cover the fixture, the real models
-  and a mesh file. A failing write is reported and leaves the old file.
-- **OCAF undo with XCAF.** It may not restore `XCAFDoc_ShapeTool`'s state cleanly (decision 7's
-  spike and fallback). Undo memory grows with large copies; the 100-step limit bounds it.
-- **Snapshot cost.** Each edit rebuilds the `AssemblyIndex` (a tree walk) and the instances. That
-  is fine for hundreds of instances; for thousands, measure with `tools/`' benchmark models, and
-  if needed patch the index for moves only.
+  may be others on unusual source files. Phase 1's round-trip tests cover the fixture, the ten
+  real models and an STL mesh (which needed AP242, decision 11). A failing write is reported and
+  leaves the old file.
+- **AP242 files from mesh parts** may not open in older CAD systems, which read AP214 but not
+  tessellated geometry. Phase 2's Save As says so when an assembly has a mesh part.
+- **OCAF undo memory** grows with large copies; the 100-step limit bounds it. (Whether undo
+  restores XCAF correctly was settled by the Phase 1 spike, decision 7.)
+- **Snapshot cost.** Each edit copies the document's labels (not its geometry) and builds two
+  `AssemblyIndex`es (the editor's own, to resolve ids, and the snapshot's), then Phase 2 rebuilds
+  the instances. That is fine for hundreds of instances; for thousands, measure with `tools/`'
+  benchmark models in Phase 2, and if needed patch the snapshot for moves only.
 - **Lost work.** Without autosave, a crash loses unsaved edits. The crash reporter runs; recovery
   is in Later. The modified marker and close prompts are the only guard until then.
 - **Shared-definition surprises** (decision 6). Mitigated by the "Shared by N instances" notice
