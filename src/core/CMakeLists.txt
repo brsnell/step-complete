@@ -24,6 +24,8 @@ add_library(sc_core STATIC
   AssemblyIndex.cpp
   AssemblyEditor.h
   AssemblyEditor.cpp
+  Mate.h
+  Mate.cpp
   Measure.h
   Measure.cpp
   Measurement.h

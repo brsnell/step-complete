@@ -21,6 +21,10 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
     instances. Handles in the 3D view move and turn the selection by dragging, in 1 mm and 15°
     steps (hold Shift while dragging to move freely). A click in an assembly's view selects the
     whole instance.
+  - **Mating:** Edit > Mate (`J`) moves a part so that a face, axis or point of it meets one of
+    another part: two flat faces face each other, two cylinders, edges or circles share an
+    axis, two corners or centres meet. Its offset and Flip can be changed in the Placement
+    panel right after.
   - **Saving:** File > Save (`Ctrl+S`) and Save As (`Ctrl+Shift+S`) write a STEP file in
     millimetres or inches. Names, colors, layers and materials are kept; PMI is not copied.
     An assembly holding a part from a mesh file (STL, OBJ, glTF) is saved as AP242, which older

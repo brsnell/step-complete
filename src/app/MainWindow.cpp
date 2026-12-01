@@ -193,6 +193,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 // Connects a tab's view and tools to the window. The handlers act on the current tab.
 void MainWindow::connectTab(ModelTab* tab) {
   connect(tab->measureTool(), &render::MeasureTool::measured, this, &MainWindow::onMeasured);
+  connect(tab->measureTool(), &render::MeasureTool::picksCollected, this, &MainWindow::onMatePicked);
   connect(tab->measureTool(), &render::MeasureTool::pickProgress, this, &MainWindow::onPickProgress);
   connect(tab->treeModel(), &AssemblyTreeModel::visibilityRequested, this, &MainWindow::setNodeVisible);
   connect(tab, &ModelTab::viewportSelectionChanged, this, &MainWindow::onViewportSelectionChanged);
@@ -300,6 +301,7 @@ MainWindow::~MainWindow() {
   // The panel and its dock still emit while child widgets are torn down; nothing may reach
   // syncMeasurementWitnesses once the tool is gone.
   disconnect(_measurements, nullptr, this, nullptr);
+  disconnect(_undoGroup, nullptr, this, nullptr); // each tab's undo stack leaves it as the tab goes
   disconnect(_measurementsDock->toggleViewAction(), nullptr, this, nullptr);
   disconnect(_geometryCheck, nullptr, this, nullptr);
   disconnect(_geometryCheckDock->toggleViewAction(), nullptr, this, nullptr);
@@ -730,7 +732,8 @@ void MainWindow::showChecksOf(ModelTab* tab) {
 
 void MainWindow::syncActionsToTab() {
   ModelTab* tab = _tab;
-  const std::optional<core::MeasureMode> mode = tab->measureTool()->mode();
+  const std::optional<core::MeasureMode> mode =
+      tab->measureTool()->isCollecting() ? std::nullopt : tab->measureTool()->mode(); // Mate is not measuring
   for (QAction* action : _measureGroup->actions()) {
     action->setChecked(mode && action->data().toInt() == int(*mode));
   }
@@ -1161,6 +1164,7 @@ void MainWindow::createDocks() {
   _placementDock->hide();
   connect(_placementPanel, &PlacementPanel::placementRequested, this, &MainWindow::placeSelectedInstance);
   connect(_placementPanel, &PlacementPanel::moveRequested, this, &MainWindow::moveSelectedInstances);
+  connect(_placementPanel, &PlacementPanel::mateChanged, this, &MainWindow::adjustMate);
 
   _markupPanel = new MarkupPanel(this);
   _markupDock = new QDockWidget(tr("Markup"), this);
@@ -1256,6 +1260,13 @@ void MainWindow::createActions() {
   // --- Edit (assemblies, docs/designs/assembly-editor.md) -----------------------------
   QMenu* editMenu = menuBar()->addMenu(tr("&Edit"));
   _undoGroup = new QUndoGroup(this);
+  // QUndoStack moves its index after the command ran (and the snapshot was shown): what depends on
+  // the history (Mate's offset and Flip) is shown again once it has.
+  connect(_undoGroup, &QUndoGroup::indexChanged, this, [this] {
+    if (_tab != nullptr && _tab->undoStack() != nullptr && _tab->undoStack() == _undoGroup->activeStack()) {
+      updatePlacement();
+    }
+  });
   _undoAction = _undoGroup->createUndoAction(this, tr("&Undo"));
   _undoAction->setShortcuts(QKeySequence::Undo);
   _undoAction->setObjectName(QStringLiteral("undoAction"));
@@ -1275,6 +1286,9 @@ void MainWindow::createActions() {
   _deleteAction = editMenu->addAction(tr("&Delete"), this, &MainWindow::deleteSelected);
   _deleteAction->setShortcut(QKeySequence::Delete);
   _deleteAction->setStatusTip(tr("Remove the selected instances from the assembly"));
+  _mateAction = editMenu->addAction(tr("&Mate"), this, &MainWindow::startMate);
+  _mateAction->setShortcut(Qt::Key_J); // M is Measure > Entity Info
+  _mateAction->setStatusTip(tr("Move a part so that a face, axis or point of it meets one of another part"));
   editMenu->addSeparator();
   _insertFileAction = editMenu->addAction(tr("&Insert File..."), this, &MainWindow::insertFileDialog);
   _insertFileAction->setStatusTip(tr("Copy a whole model file into the assembly without opening it"));
@@ -1666,6 +1680,13 @@ void MainWindow::setMeasureMode(int mode) {
 void MainWindow::onPickProgress(int picked, int required) {
   const auto mode = _tab->measureTool()->mode();
   if (!mode) {
+    return;
+  }
+  if (_tab->measureTool()->isCollecting()) { // Mate
+    statusBar()->showMessage(picked == 0
+                                 ? tr("Mate: click a face, edge or corner of the part to move. Esc stops.")
+                                 : tr("Mate: now click where it goes, on another part. Click the first "
+                                      "pick again to undo it; Esc stops."));
     return;
   }
   const QString name = QString::fromUtf8(core::toString(*mode));
@@ -2400,6 +2421,8 @@ void MainWindow::updateActions() {
     _saveAction->setEnabled(_tab->isAssembly());
     _saveAsAction->setEnabled(_tab->isAssembly());
     _insertFileAction->setEnabled(editable && !_import);
+    _mateAction->setEnabled(editable && hasModel && _tab->scene()->model()->partInstances().size() >= 2 &&
+                            !isMeshModel());
   }
   _exportGeometryAction->setEnabled(hasModel && !_export);
   _exportPartsListAction->setEnabled(hasModel);
@@ -4386,6 +4409,7 @@ void MainWindow::applySnapshot(ModelTab* tab) {
       _treeView->expandToDepth(0);
     }
     selectPathIds(selected);
+    updatePlacement(); // the handles and panel, even when the selection itself did not change
     syncMeasurementWitnesses();
     _sectionPanel->refresh();
     showImportSummaryOf(tab);
@@ -4706,8 +4730,8 @@ std::vector<core::NodeId> MainWindow::selectedInstances() const {
 }
 
 void MainWindow::updatePlacement() {
-  if (_placementPanel == nullptr) {
-    return; // still building the window
+  if (_placementPanel == nullptr || _tab == nullptr) {
+    return; // still building the window, or tearing it down
   }
   const std::vector<core::NodeId> nodes = selectedInstances();
   const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
@@ -4727,6 +4751,9 @@ void MainWindow::updatePlacement() {
     target.sharedBy = parent.parent == core::NoNode ? 1 : index->instanceCount(parent.id);
   }
   _placementPanel->setTarget(target);
+  _placementPanel->setMate(canAdjustMate() ? std::optional<core::MateOptions>(_lastMate->options)
+                                           : std::nullopt,
+                           _lastMate ? _lastMate->kind : core::MateKind::PointToPoint);
 
   if (render::PlacementGizmo* gizmo = _tab->placementGizmo()) {
     // The handles take clicks in the view: not while another tool does.
@@ -4769,6 +4796,110 @@ void MainWindow::moveSelectedInstances(const gp_Trsf& world) {
   const QString what = nodes.size() == 1 ? QString::fromStdString(index->node(nodes.front()).name)
                                          : tr("%n items", nullptr, static_cast<int>(nodes.size()));
   _tab->recordEdit(turned ? tr("Turn %1").arg(what) : tr("Move %1").arg(what));
+}
+
+void MainWindow::startMate() {
+  if (!_tab->isAssembly() || !_tab->scene()->model() || _tab->isExploded() || isMeshModel()) {
+    return;
+  }
+  // One tool owns the clicks in the view: as for measuring (setMeasureMode), without the panel.
+  setMeasureMode(-1);
+  _tab->sectionTool()->cancelPick();
+  _tab->markupScene()->cancelNotePick();
+  setSketching(false);
+  if (_tab->thicknessScene()->isShown() || _tab->checks().thicknessJob) {
+    stopThickness();
+  }
+  _syncingSelection = true;
+  _treeView->clearSelection();
+  _syncingSelection = false;
+  _tab->measureTool()->collectPicks(2);
+  updateActions();
+  updatePlacement();
+}
+
+void MainWindow::onMatePicked(const std::vector<core::Pick>& picks) {
+  const std::shared_ptr<const core::AssemblyIndex> index = _tab->scene()->model();
+  if (!_tab->isAssembly() || !index || picks.size() != 2) {
+    return;
+  }
+  // The instances under the root that the two picks are on: the first one moves.
+  const auto instanceOf = [&index](core::NodeId node) {
+    if (node == core::NoNode) {
+      return core::NoNode;
+    }
+    while (index->node(node).parent != core::NoNode &&
+           index->node(index->node(node).parent).parent != core::NoNode) {
+      node = index->node(node).parent;
+    }
+    return index->node(node).parent == core::NoNode ? core::NoNode : node;
+  };
+  const core::NodeId moving = instanceOf(picks[0].part);
+  const core::NodeId target = instanceOf(picks[1].part);
+  if (moving == core::NoNode || target == core::NoNode) {
+    return;
+  }
+  if (moving == target) {
+    statusBar()->showMessage(tr("Both picks are on %1: pick where it goes on another part.")
+                                 .arg(QString::fromStdString(index->node(moving).name)),
+                             6000);
+    return; // picking goes on
+  }
+  const std::optional<core::MateFeature> from = core::mateFeatureOf(picks[0].shape);
+  const std::optional<core::MateFeature> to = core::mateFeatureOf(picks[1].shape);
+  if (!from || !to) {
+    statusBar()->showMessage(tr("Pick flat faces, round or straight edges and faces, or corners."), 6000);
+    return;
+  }
+  const core::MateResult result = core::mate(*from, *to);
+  if (!result.ok) {
+    statusBar()->showMessage(QString::fromStdString(result.error), 8000);
+    return;
+  }
+  const std::string pathId = index->pathId(moving);
+  if (!_tab->editor()->transform({pathId}, result.transform)) {
+    return;
+  }
+  setMeasureMode(-1); // one mate per Mate
+  const QString name = QString::fromStdString(index->node(moving).name);
+  const QString text = tr("Mate %1").arg(name);
+  _tab->recordEdit(text);
+  _lastMate =
+      LastMate{_tab, pathId, *from, *to, core::MateOptions(), result.kind, text, _tab->undoStack()->index()};
+  selectPathIds({pathId}); // the Placement panel shows it, with the mate's offset and Flip
+  updatePlacement();
+  const QString how = result.kind == core::MateKind::FaceToFace   ? tr("face to face")
+                      : result.kind == core::MateKind::AxisToAxis ? tr("on the same axis")
+                                                                  : tr("point to point");
+  statusBar()->showMessage(tr("Mated %1 %2. Offset and Flip are in the Placement panel.").arg(name, how),
+                           8000);
+}
+
+bool MainWindow::canAdjustMate() const {
+  return _lastMate && _lastMate->tab == _tab && _tab->undoStack() != nullptr &&
+         _tab->undoStack()->index() == _lastMate->stackIndex &&
+         _tab->undoStack()->text(_lastMate->stackIndex - 1) == _lastMate->text;
+}
+
+void MainWindow::adjustMate(const core::MateOptions& options) {
+  if (!canAdjustMate()) {
+    return;
+  }
+  // The mate again from where the part was: undo it, then mate with the new options, so the
+  // adjusted mate is one undo step (decision 8).
+  const core::MateResult result = core::mate(_lastMate->moving, _lastMate->target, options);
+  if (!result.ok) {
+    return;
+  }
+  _tab->undoStack()->undo();
+  if (!_tab->editor()->transform({_lastMate->pathId}, result.transform)) {
+    return;
+  }
+  _tab->recordEdit(_lastMate->text);
+  _lastMate->options = options;
+  _lastMate->stackIndex = _tab->undoStack()->index();
+  selectPathIds({_lastMate->pathId});
+  updatePlacement();
 }
 
 } // namespace sc::app

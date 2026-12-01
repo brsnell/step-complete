@@ -1,6 +1,6 @@
 # Assembly editor
 
-Status: APPROVED (2026-12-01); Phases 1 to 3 built
+Status: APPROVED (2026-12-01); Phases 1 to 4 built
 
 ## What
 
@@ -340,9 +340,31 @@ Tests: `PlacementGizmoTest` (`render.viewport_smoke`: snapping, a real mouse dra
 hiding), `PlacementPanelTest` (`app.pmi_panel`), `placementDockAndGizmoPlaceInstances`
 (`app.main_window`), and core tests for the move path.
 
-### Phases 4 to 6
+### Phase 4: Mate (done 2026-12-02)
 
-- **Phase 4:** Mate (`core/Mate`, the pick flow, Flip and offset afterwards).
+- `core/Mate.{h,cpp}`: `mateFeatureOf` turns a picked entity into a plane (flat face, outward
+  normal), an axis (cylinder, cone, torus or revolved face, straight edge; a circle or ellipse
+  with its centre) or a point (vertex, sphere centre), using `measure::entityInfo`; `mate`
+  computes the move of decision 8 (the smallest turn about the moving feature, then straight
+  across; two circles also bring their centres together; a circle's centre counts as a point
+  against a point).
+- **Edit > Mate (`J`;** `M` is Measure > Entity Info). The measure tool's picking does the
+  clicks (`MeasureTool::collectPicks`: vertices, edges, faces and section caps, click again to
+  un-pick) and emits the two picks with their parts (`core::Pick::part`) instead of measuring.
+  The instance under the root that the first pick is on moves; two picks on the same instance
+  are refused and picking goes on. One mate per Mate, one undo step.
+- **Offset and Flip** appear in the Placement panel while the mate is the last edit (checked
+  against the undo stack's index and text); a change undoes the mate and mates again, so the
+  adjusted mate stays one undo step. A point-to-point mate offers neither.
+- Two fixes on the way: `QUndoStack` moves its index *after* a command's undo ran, so what
+  depends on the history refreshes on `QUndoGroup::indexChanged` too; and every edit refreshes
+  the handles and panel itself (an edit that leaves the selection unchanged emits no selection
+  signal).
+
+Tests: `Mate.*` (7, `core`), `mateMovesAnInstanceOntoAnotherPart` (`app.main_window`).
+
+### Phases 5 and 6
+
 - **Phase 5:** sub-assemblies in the tree (decision 13) and Make Unique (decision 6).
 - **Phase 6:** patterns (`core/Pattern`, the dialog with its preview).
 

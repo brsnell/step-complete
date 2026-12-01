@@ -8,6 +8,7 @@
 #include "core/ExplodeLayout.h"
 #include "core/GeometryExport.h"
 #include "core/Markup.h"
+#include "core/Mate.h"
 #include "core/Measurement.h"
 #include "core/PartsList.h"
 #include "core/PmiModel.h"
@@ -207,6 +208,10 @@ public:
   ModelTab* editAsNewAssembly();
   void duplicateSelected();
   void deleteSelected();
+  // Edit > Mate: picks a feature on the part to move, then where it goes on another part.
+  void startMate();
+  // Mate's two picks, as the measure tool collected them (public for tests).
+  void onMatePicked(const std::vector<core::Pick>& picks);
   std::vector<ModelTab*> assemblyTabs() const;
   // Writes the assembly in 'tab' to 'path' as STEP and makes the tab that file's (decision 11).
   // Waits for the save; false (with a message) if it failed.
@@ -326,6 +331,8 @@ private:
   void updatePlacement();
   void placeSelectedInstance(const gp_Trsf& local);
   void moveSelectedInstances(const gp_Trsf& world);
+  void adjustMate(const core::MateOptions& options); // the last mate again, with these options
+  bool canAdjustMate() const;
   // The selected instances an edit may act on: not the root.
   std::vector<core::NodeId> selectedInstances() const;
   void updateActions();
@@ -490,6 +497,19 @@ private:
   QAction* _duplicateAction = nullptr;
   QAction* _deleteAction = nullptr;
   QMenu* _addToAssemblyMenu = nullptr;
+  QAction* _mateAction = nullptr;
+  // The last mate, while it is the last edit: the Placement panel offers its offset and Flip.
+  struct LastMate {
+    QPointer<ModelTab> tab;
+    std::string pathId; // the instance moved
+    core::MateFeature moving;
+    core::MateFeature target;
+    core::MateOptions options;
+    core::MateKind kind = core::MateKind::PointToPoint;
+    QString text;        // its undo text
+    int stackIndex = -1; // the tab's undo stack index right after it
+  };
+  std::optional<LastMate> _lastMate;
   PlacementPanel* _placementPanel = nullptr;
   QDockWidget* _placementDock = nullptr;
   QAction* _hideAction = nullptr;
