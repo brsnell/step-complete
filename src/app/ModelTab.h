@@ -45,6 +45,7 @@ class MeasureTool;
 class OcctViewport;
 class PmiScene;
 class SceneManager;
+class PlacementGizmo;
 class SectionTool;
 class ThicknessScene;
 } // namespace sc::render
@@ -166,7 +167,8 @@ public:
   void setEditor(std::unique_ptr<core::AssemblyEditor> editor, const QString& untitledName);
   bool isAssembly() const { return _editor != nullptr; }
   core::AssemblyEditor* editor() const { return _editor.get(); }
-  QUndoStack* undoStack() const { return _undoStack; } // null unless an assembly
+  QUndoStack* undoStack() const { return _undoStack; }              // null unless an assembly
+  render::PlacementGizmo* placementGizmo() const { return _gizmo; } // null unless an assembly
   // An assembly with changes not saved yet (the undo stack is not at its clean state).
   bool isModified() const;
   // Records the edit the editor just made as one undo step named 'text', then reports it.
@@ -272,6 +274,7 @@ private:
 
   std::unique_ptr<core::AssemblyEditor> _editor;
   QUndoStack* _undoStack = nullptr;
+  render::PlacementGizmo* _gizmo = nullptr;
   QString _untitledName;
   std::optional<core::LengthUnit> _saveUnit;
 

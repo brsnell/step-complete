@@ -12,6 +12,7 @@
 #include "render/MarkupScene.h"
 #include "render/MeasureTool.h"
 #include "render/OcctViewport.h"
+#include "render/PlacementGizmo.h"
 #include "render/PmiScene.h"
 #include "render/SceneManager.h"
 #include "render/SectionTool.h"
@@ -88,6 +89,7 @@ ModelTab::ModelTab(QWidget* parent) : QWidget(parent) {
 }
 
 ModelTab::~ModelTab() {
+  delete _gizmo; // its handles are in the viewer, which goes with the viewport
   // Each job cancels and waits for its thread; they read the model, not the presentations.
   delete _checks.geometryJob;
   delete _checks.clashJob;
@@ -117,6 +119,9 @@ bool ModelTab::isChecking() const {
 void ModelTab::setEditor(std::unique_ptr<core::AssemblyEditor> editor, const QString& untitledName) {
   _editor = std::move(editor);
   _untitledName = untitledName;
+  if (_gizmo == nullptr) {
+    _gizmo = new render::PlacementGizmo(_viewport, this);
+  }
   if (_undoStack == nullptr) {
     _undoStack = new QUndoStack(this);
     _undoStack->setUndoLimit(core::AssemblyEditor::UndoLimit); // the editor keeps as many steps

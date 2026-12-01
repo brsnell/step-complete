@@ -123,6 +123,8 @@ private Q_SLOTS:
     QVERIFY(_gizmo->isShown());
     QCOMPARE(_gizmo->centre().Distance(centre), 0.0);
     settle();
+    _viewport->invalidateScene();
+    sc::test::dumpImage(_viewport->grabFramebuffer(), "placement_gizmo");
 
     // Near the tip of the X arrow (the handles are 110 px long in the view plane, past the rings),
     // then 60 px further along it on screen.

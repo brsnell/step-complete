@@ -17,6 +17,7 @@
 #include "app/MarkupPanel.h"
 #include "app/MeasurementsPanel.h"
 #include "app/ModelTab.h"
+#include "app/PlacementPanel.h"
 #include "app/SectionPanel.h"
 #include "app/TabPane.h"
 #include "app/ThicknessJob.h"
@@ -27,6 +28,7 @@
 #include "render/MarkupScene.h"
 #include "render/MeasureTool.h"
 #include "render/OcctViewport.h"
+#include "render/PlacementGizmo.h"
 #include "render/SceneManager.h"
 #include "render/SectionTool.h"
 #include "render/ThicknessScene.h"
@@ -47,6 +49,7 @@
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QDockWidget>
+#include <QDoubleSpinBox>
 #include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -56,6 +59,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPushButton>
 #include <QSlider>
 #include <QSortFilterProxyModel>
 #include <QStandardPaths>
@@ -2165,6 +2169,110 @@ private Q_SLOTS:
     undo->trigger();
     QVERIFY(!_window->isExploded());
     QCOMPARE(assembly->model()->partInstances().size(), size_t(0));
+  }
+
+  // docs/designs/assembly-editor.md, Phase 3: the Placement dock and the gizmo move instances.
+  void placementDockAndGizmoPlaceInstances() {
+    auto* undo = _window->findChild<QAction*>(QStringLiteral("undoAction"));
+    auto* tree = _window->findChild<QTreeView*>(QStringLiteral("assemblyTreeView"));
+    auto* dock = _window->findChild<QDockWidget*>(QStringLiteral("PlacementDock"));
+    auto* panel = _window->findChild<sc::app::PlacementPanel*>();
+    QAction* distance = menuAction(*_window, QStringLiteral("&Measure"), QStringLiteral("&Distance"));
+    QVERIFY(undo && tree && dock && panel && distance);
+    const auto spin = [panel](const char* name) {
+      return panel->findChild<QDoubleSpinBox*>(QLatin1String(name));
+    };
+
+    openFixture();
+    QVERIFY(!dock->isVisible()); // a file has nothing to place
+    {                            // the plate and the pairs, each its own instance in the assembly
+      QItemSelection rows;
+      const QModelIndex fixtureRoot = tree->model()->index(0, 0);
+      rows.select(tree->model()->index(0, 0, fixtureRoot),
+                  tree->model()->index(tree->model()->rowCount(fixtureRoot) - 1, 0, fixtureRoot));
+      tree->selectionModel()->select(rows, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    }
+    sc::app::ModelTab* assembly = _window->addSelectionToAssembly(nullptr);
+    QVERIFY(assembly != nullptr);
+    QVERIFY(dock->isVisible());
+    QVERIFY(assembly->placementGizmo()->isShown()); // on what was added
+    tree->clearSelection();
+    QVERIFY(!assembly->placementGizmo()->isShown());
+    QCOMPARE(panel->target().count, 0);
+
+    // The first pair: at (10, 10, 10) under the root.
+    const auto pairRow = [tree] {
+      QAbstractItemModel* model = tree->model();
+      const QModelIndex root = model->index(0, 0);
+      for (int row = 0; row < model->rowCount(root); ++row) {
+        if (model->index(row, 0, root).data().toString() == QStringLiteral("Pin pair")) {
+          return model->index(row, 0, root);
+        }
+      }
+      return QModelIndex();
+    };
+    tree->selectionModel()->select(pairRow(),
+                                   QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QCOMPARE(panel->target().count, 1);
+    QCOMPARE(spin("placementX")->value(), 10.0);
+    QVERIFY(assembly->placementGizmo()->isShown());
+    auto* proxy = qobject_cast<QSortFilterProxyModel*>(tree->model());
+    QVERIFY(proxy != nullptr);
+    const std::string pairId =
+        assembly->model()->pathId(assembly->treeModel()->nodeId(proxy->mapToSource(pairRow())));
+    const auto pairAt = [&] {
+      const auto& model = *assembly->model();
+      return model.node(model.nodeForPathId(pairId)).location.Transformation().TranslationPart();
+    };
+
+    // Typed: X 40, one undo step, and a move keeps the snapshot's document.
+    const auto document = assembly->model()->document();
+    spin("placementX")->setValue(40.0);
+    Q_EMIT spin("placementX")->editingFinished();
+    QCOMPARE(pairAt().X(), 40.0);
+    QVERIFY(undo->text().contains(QStringLiteral("Place Pin pair")));
+    QCOMPARE(assembly->model()->document(), document);
+    QCOMPARE(panel->target().count, 1); // still selected
+    QCOMPARE(spin("placementX")->value(), 40.0);
+
+    // Move by 5 along Y.
+    spin("placementMoveY")->setValue(5.0);
+    panel->findChild<QPushButton*>(QStringLiteral("placementMoveButton"))->click();
+    QCOMPARE(pairAt().Y(), 15.0);
+    undo->trigger();
+    QCOMPARE(pairAt().Y(), 10.0);
+    QCOMPARE(pairAt().X(), 40.0);
+
+    // A pin picked in the view selects its pair: that is what the handles move.
+    const auto& model = *assembly->model();
+    const sc::core::NodeId pin = model.node(model.nodeForPathId(pairId)).children.at(1);
+    assembly->scene()->select({pin});
+    Q_EMIT assembly->viewportSelectionChanged();
+    QCOMPARE(panel->target().count, 1);
+    QCOMPARE(panel->target().name, QStringLiteral("Pin pair"));
+
+    // Measuring takes the clicks: the handles go, and come back after.
+    distance->trigger();
+    QVERIFY(!assembly->placementGizmo()->isShown());
+    menuAction(*_window, QStringLiteral("&Measure"), QStringLiteral("&Stop Measuring"))->trigger();
+    tree->selectionModel()->select(pairRow(),
+                                   QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QVERIFY(assembly->placementGizmo()->isShown());
+
+    // Saved after moves: the file has the new placement.
+    const QString savedPath = QString::fromStdString(sc::test::tempPath("main_window_placed.step"));
+    QVERIFY(_window->saveAssembly(assembly, savedPath, sc::core::LengthUnit::Millimeter));
+    const auto reread = sc::core::importStep(savedPath.toStdString(), {false, false, {}});
+    QVERIFY(reread.ok);
+    const sc::core::AssemblyIndex rereadIndex(reread.document);
+    bool found = false;
+    for (const sc::core::AssemblyNode& node : rereadIndex.nodes()) {
+      if (node.depth == 1 && node.name == "Pin pair" && !found) {
+        found = true;
+        QCOMPARE(node.location.Transformation().TranslationPart().X(), 40.0);
+      }
+    }
+    QVERIFY(found);
   }
 
 private:

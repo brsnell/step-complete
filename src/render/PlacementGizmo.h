@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/OccHandle.h"
+#include "render/TrsfMetaType.h"
 
 #include <AIS_InteractiveObject.hxx>
 #include <AIS_ManipulatorMode.hxx>
@@ -8,7 +9,6 @@
 #include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
 
-#include <QMetaType>
 #include <QObject>
 
 #include <vector>
@@ -70,5 +70,3 @@ private:
 };
 
 } // namespace sc::render
-
-Q_DECLARE_METATYPE(gp_Trsf)

@@ -16,6 +16,11 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
     Edit > Insert File copies a whole file in without opening it.
   - **Editing:** Duplicate (`Ctrl+D`) and Delete act on the selected instances, and Edit > Undo
     and Redo step through every change.
+  - **Placing:** the Placement panel shows the selected instance's position and rotation,
+    relative to its assembly or the world; type new values, or Move by and Turn by any number of
+    instances. Handles in the 3D view move and turn the selection by dragging, in 1 mm and 15°
+    steps (hold Shift while dragging to move freely). A click in an assembly's view selects the
+    whole instance.
   - **Saving:** File > Save (`Ctrl+S`) and Save As (`Ctrl+Shift+S`) write a STEP file in
     millimetres or inches. Names, colors, layers and materials are kept; PMI is not copied.
     An assembly holding a part from a mesh file (STL, OBJ, glTF) is saved as AP242, which older

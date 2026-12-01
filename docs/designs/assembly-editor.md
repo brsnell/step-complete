@@ -1,6 +1,6 @@
 # Assembly editor
 
-Status: APPROVED (2026-12-01); Phases 1 and 2 built
+Status: APPROVED (2026-12-01); Phases 1 to 3 built
 
 ## What
 
@@ -304,10 +304,44 @@ notice; at thousands, a move should not pay for a full snapshot. Phase 3 adds th
 Tests (`app.main_window`): `assembliesAreBuiltFromOpenModelsWithUndo`,
 `assembliesSaveReopenAndAskBeforeClosing`, `dragOntoAnAssemblyAndExplodeExcludeEditing`.
 
-### Phases 3 to 6
+### Phase 3: placing instances (done 2026-12-02)
 
-- **Phase 3:** the Placement dock (decision 8, numeric) and `PlacementGizmo`, and a snapshot
-  patched in place for a move (Phase 2's measurement).
+- **Moves skip the document copy.** Profiling Phase 2's 200 ms edit (2,000 instances) showed
+  about 110 ms copying the parts' labels into the snapshot and the rest under 25 ms. A move
+  changes only placements, so its snapshot keeps the previous document and takes the new
+  placements from the editor's own index (`AssemblyIndex::withPlacementsOf`;
+  `documentHasPlacements()` is then false): a move now costs about 15 ms, its undo and redo too
+  (the editor keeps each step's kind beside OCAF's history). What reads placements from the
+  document itself gets `AssemblyEditor::exactSnapshot()`, copied once per state (about 130 ms):
+  saving, and Export Geometry's glTF and OBJ writers. `saveAssembly` refuses a lagging
+  snapshot. In the window, `SceneManager::updatePlacements` re-places the parts for a move.
+- **The Placement dock** (`PlacementPanel`, dock `PlacementDock`, shown while an assembly is
+  current): the selected instance's position and rotation (about fixed X, then Y, then Z,
+  degrees) relative to its parent or the world, typed values applied on Enter, Move by and Turn
+  by (about a world axis through the selection's middle) for any number of instances, and the
+  "used N times" notice of decision 6. Typed values are one undo step each; merging steps while
+  one box is edited (decision 7) was left out: Enter ends an edit anyway.
+- **The gizmo** (`render::PlacementGizmo`, an `AIS_Manipulator` subclass): world-aligned arrows,
+  planes and rings, 110 px on screen, drawn on top, no scaling; it snaps each update of a drag
+  to 1 mm and 15° before applying it (OCCT has no steps of its own) and reports the whole move
+  on release, which the window makes one edit. It shows while an assembly has a selection and
+  no measuring, section face pick or note is under way. Two OCCT details: a drag's
+  transformation starts on its first computation, not in `StartTransform`; and in a standard
+  view a ring seen edge-on lies on top of an arrow (in the top view, the ring about Y on the X
+  arrow), so a press there takes the ring, which cannot turn edge-on: use an angled view.
+- **Free moves** hold Shift *while* dragging: Shift+left button is Pan in this viewport, so a
+  drag cannot start with Shift held (decision 8 said "holding Shift while dragging").
+- **A click in an assembly's view selects the instance under the root** that the part belongs
+  to (the whole instance is highlighted); parts inside a sub-assembly are chosen in the tree
+  (decision 6's trap). Steps in Preferences (decision 8) are not built yet; the gizmo has
+  `setSteps`.
+
+Tests: `PlacementGizmoTest` (`render.viewport_smoke`: snapping, a real mouse drag on a handle,
+hiding), `PlacementPanelTest` (`app.pmi_panel`), `placementDockAndGizmoPlaceInstances`
+(`app.main_window`), and core tests for the move path.
+
+### Phases 4 to 6
+
 - **Phase 4:** Mate (`core/Mate`, the pick flow, Flip and offset afterwards).
 - **Phase 5:** sub-assemblies in the tree (decision 13) and Make Unique (decision 6).
 - **Phase 6:** patterns (`core/Pattern`, the dialog with its preview).

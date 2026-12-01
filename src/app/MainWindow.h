@@ -13,6 +13,8 @@
 #include "core/PmiModel.h"
 
 #include <QColor>
+#include <gp_Trsf.hxx>
+
 #include <QMainWindow>
 #include <QPointer>
 #include <QString>
@@ -69,6 +71,7 @@ class ThicknessPanel;
 class ExplodePanel;
 class PmiPanel;
 class SectionPanel;
+class PlacementPanel;
 class TabPane;
 struct ViewPreferences;
 class PropertiesPanel;
@@ -318,6 +321,13 @@ private:
   bool confirmClose(const std::vector<ModelTab*>& tabs);
   void refreshTabTitle(ModelTab* tab);
   void refreshWindowTitle();
+  // The Placement dock's target and the gizmo, from the current assembly's selection (hidden
+  // while another tool uses clicks in the view, or the parts are exploded).
+  void updatePlacement();
+  void placeSelectedInstance(const gp_Trsf& local);
+  void moveSelectedInstances(const gp_Trsf& world);
+  // The selected instances an edit may act on: not the root.
+  std::vector<core::NodeId> selectedInstances() const;
   void updateActions();
   // The open model came from a mesh file (STL, OBJ, glTF): no exact geometry to measure.
   bool isMeshModel() const;
@@ -480,6 +490,8 @@ private:
   QAction* _duplicateAction = nullptr;
   QAction* _deleteAction = nullptr;
   QMenu* _addToAssemblyMenu = nullptr;
+  PlacementPanel* _placementPanel = nullptr;
+  QDockWidget* _placementDock = nullptr;
   QAction* _hideAction = nullptr;
   QAction* _isolateAction = nullptr;
   QAction* _showAllAction = nullptr;
