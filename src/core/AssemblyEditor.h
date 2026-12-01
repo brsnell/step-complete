@@ -25,7 +25,8 @@ enum class AddPlacement {
 
 struct SaveResult {
   bool ok = false;
-  std::string error; // set when !ok
+  std::string error;        // set when !ok
+  bool tessellated = false; // written as AP242, for a part read from a mesh file (AP214 cannot hold it)
 };
 
 // An assembly being built from instances of open models (docs/designs/assembly-editor.md).

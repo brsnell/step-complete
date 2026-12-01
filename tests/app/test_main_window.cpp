@@ -21,6 +21,7 @@
 #include "app/TabPane.h"
 #include "app/ThicknessJob.h"
 #include "app/ThicknessPanel.h"
+#include "core/StepImporter.h"
 #include "core/Version.h"
 #include "render/AisCompat.h"
 #include "render/MarkupScene.h"
@@ -38,6 +39,7 @@
 #include <XCAFDoc_ShapeTool.hxx>
 #include <gp_Dir.hxx>
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -45,12 +47,15 @@
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QDockWidget>
+#include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
+#include <QMimeData>
 #include <QSlider>
 #include <QSortFilterProxyModel>
 #include <QStandardPaths>
@@ -66,7 +71,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
+#include <memory>
 
 using sc::app::MainWindow;
 using sc::app::MeasurementsPanel;
@@ -2029,6 +2036,137 @@ private Q_SLOTS:
     QVERIFY(!copy->isModified());
   }
 
+  // docs/designs/assembly-editor.md, Phase 2: inserting a file, saving, reopening, and the prompts.
+  void assembliesSaveReopenAndAskBeforeClosing() {
+    QDir(sc::app::ModelDataStore::defaultDirectory()).removeRecursively();
+    auto* tabs = _window->findChild<QTabWidget*>(QStringLiteral("modelTabs"));
+    auto* undo = _window->findChild<QAction*>(QStringLiteral("undoAction"));
+    QAction* remove = menuAction(*_window, QStringLiteral("&Edit"), QStringLiteral("&Delete"));
+    QAction* save = menuAction(*_window, QStringLiteral("&File"), QStringLiteral("&Save"));
+    auto* tree = _window->findChild<QTreeView*>(QStringLiteral("assemblyTreeView"));
+    QVERIFY(tabs && undo && remove && save && tree);
+    QVERIFY(!save->isEnabled());
+    const QString savedPath = QString::fromStdString(sc::test::tempPath("main_window_assembly.step"));
+
+    // Insert File reads the fixture without a tab of its own.
+    sc::app::ModelTab* assembly = _window->newAssembly();
+    QVERIFY(save->isEnabled());
+    _window->insertFile(_path);
+    QTRY_VERIFY_WITH_TIMEOUT(_window->findChild<sc::app::ImportJob*>() == nullptr, 60000);
+    QCOMPARE(tabs->count(), 1);
+    QCOMPARE(assembly->model()->partInstances().size(), size_t(5));
+    QVERIFY(assembly->isModified());
+    QVERIFY(undo->text().contains(QFileInfo(_path).fileName()));
+
+    // Save: the tab is the file's now, and not modified.
+    QVERIFY(_window->saveAssembly(assembly, savedPath, sc::core::LengthUnit::Millimeter));
+    QCOMPARE(QFileInfo(assembly->path()).canonicalFilePath(), QFileInfo(savedPath).canonicalFilePath());
+    QCOMPARE(tabs->tabText(0), QFileInfo(savedPath).fileName());
+    QVERIFY(!assembly->isModified());
+    QVERIFY(!_window->isWindowModified());
+    QVERIFY(_window->windowTitle().startsWith(QFileInfo(savedPath).fileName()));
+
+    // A change, then Close: Cancel keeps the tab; Don't Save closes it.
+    tree->selectionModel()->select(tree->model()->index(0, 0, tree->model()->index(0, 0)),
+                                   QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    remove->trigger();
+    QVERIFY(assembly->isModified());
+    QVERIFY(answerSavePrompt(QMessageBox::Cancel, [this] { _close->trigger(); }));
+    QCOMPARE(tabs->count(), 1);
+    QVERIFY(answerSavePrompt(QMessageBox::Cancel, [this] { _window->close(); }));
+    QVERIFY(_window->isVisible()); // quitting was cancelled too
+    QVERIFY(answerSavePrompt(QMessageBox::Discard, [this] { _close->trigger(); }));
+    QCOMPARE(tabs->count(), 0);
+
+    // The saved file opens as an assembly again, as it was saved.
+    openModel(savedPath);
+    sc::app::ModelTab* reopened = _window->currentTab();
+    QVERIFY(reopened->isAssembly());
+    QCOMPARE(reopened->model()->partInstances().size(), size_t(5));
+    QCOMPARE(tabs->tabText(0), QFileInfo(savedPath).fileName());
+    QVERIFY(!reopened->isModified());
+    QVERIFY(!undo->isEnabled());
+
+    // An open file is inserted from its tab, without reading it again; saving over that file is
+    // refused.
+    openFixture();
+    sc::app::ModelTab* fixture = _window->currentTab();
+    tabs->setCurrentIndex(0);
+    QCOMPARE(_window->currentTab(), reopened);
+    _window->insertFile(_path);
+    QVERIFY(_window->findChild<sc::app::ImportJob*>() == nullptr);
+    QCOMPARE(reopened->model()->partInstances().size(), size_t(10));
+    bool refused = false;
+    QTimer::singleShot(0, this, [&refused] { refused = closeMessageBox(QMessageBox::Ok); });
+    QVERIFY(!_window->saveAssembly(reopened, _path, sc::core::LengthUnit::Millimeter));
+    QVERIFY(refused);
+    QCOMPARE(fixture->model()->partInstances().size(), size_t(5));
+
+    // Save (Ctrl+S) writes the same file again.
+    save->trigger();
+    QVERIFY(!reopened->isModified());
+    const auto reread = sc::core::importStep(savedPath.toStdString(), {false, false, {}});
+    QVERIFY(reread.ok);
+    QCOMPARE(sc::core::AssemblyIndex(reread.document).partInstances().size(), size_t(10));
+  }
+
+  // docs/designs/assembly-editor.md, Phase 2: rows dragged from the tree onto an assembly in the
+  // other pane; editing and the exploded view exclude each other (decision 15).
+  void dragOntoAnAssemblyAndExplodeExcludeEditing() {
+    auto* undo = _window->findChild<QAction*>(QStringLiteral("undoAction"));
+    QAction* duplicate = menuAction(*_window, QStringLiteral("&Edit"), QStringLiteral("D&uplicate"));
+    auto* tree = _window->findChild<QTreeView*>(QStringLiteral("assemblyTreeView"));
+    QVERIFY(undo && duplicate && tree);
+    openFixture();
+    sc::app::ModelTab* fixture = _window->currentTab();
+    sc::app::ModelTab* assembly = _window->newAssembly();
+    _window->splitView(Qt::Horizontal); // the assembly goes to the right
+    auto* tabsA = _window->findChild<QTabWidget*>(QStringLiteral("modelTabs"));
+    QVERIFY(tabsA != nullptr);
+    _window->activatePane(_window->findChild<sc::app::TabPane*>(QStringLiteral("paneA")));
+    QCOMPARE(_window->currentTab(), fixture);
+
+    const auto drop = [this](sc::app::ModelTab* from, const QStringList& names, sc::app::ModelTab* onto) {
+      const auto& model = *from->model();
+      QModelIndexList rows;
+      for (const sc::core::AssemblyNode& node : model.nodes()) {
+        if (node.depth == 1 && names.contains(QString::fromStdString(node.name))) {
+          rows.append(from->treeModel()->indexOf(node.id));
+        }
+      }
+      std::unique_ptr<QMimeData> data(from->treeModel()->mimeData(rows));
+      const QPoint at = onto->viewport()->mapTo(_window, onto->viewport()->rect().center());
+      // A drop arrives after the drag entered and moved, as with the mouse.
+      QDragEnterEvent enter(at, Qt::CopyAction, data.get(), Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(_window, &enter);
+      QDragMoveEvent move(at, Qt::CopyAction, data.get(), Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(_window, &move);
+      QDropEvent event(QPointF(at), Qt::CopyAction, data.get(), Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(_window, &event);
+      return move.isAccepted() && event.isAccepted();
+    };
+    QVERIFY(drop(fixture, {QStringLiteral("Base plate"), QStringLiteral("Pin pair")}, assembly));
+    QCOMPARE(assembly->model()->partInstances().size(), size_t(5));
+    QCOMPARE(_window->currentTab(), fixture);                         // the drag's source stays current
+    QVERIFY(!drop(fixture, {QStringLiteral("Base plate")}, fixture)); // onto a file: refused
+    QCOMPARE(fixture->model()->partInstances().size(), size_t(5));
+
+    // Exploded: the edit commands are off; an undo puts the parts back together first.
+    QTabWidget* tabsB = _window->findChild<QTabWidget*>(QStringLiteral("modelTabs2"));
+    QVERIFY(tabsB != nullptr);
+    _window->activatePane(_window->findChild<sc::app::TabPane*>(QStringLiteral("paneB")));
+    QCOMPARE(_window->currentTab(), assembly);
+    tree->selectionModel()->select(tree->model()->index(0, 0, tree->model()->index(0, 0)),
+                                   QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QVERIFY(duplicate->isEnabled());
+    _window->setExploded(true);
+    QVERIFY(_window->isExploded());
+    QVERIFY(!duplicate->isEnabled());
+    undo->trigger();
+    QVERIFY(!_window->isExploded());
+    QCOMPARE(assembly->model()->partInstances().size(), size_t(0));
+  }
+
 private:
   // The current tab's measure tool: each open file has its own.
   MeasureTool* tool() const { return _window->currentTab()->measureTool(); }
@@ -2074,6 +2212,34 @@ private:
     QApplication::sendEvent(bar, &event); // returns once the menu has closed
     chooser.stop();
     return found;
+  }
+
+  // Clicks 'button' on the message box shown now, if any. True if one was there.
+  static bool closeMessageBox(QMessageBox::StandardButton button) {
+    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (box == nullptr || box->button(button) == nullptr) {
+      return false;
+    }
+    box->button(button)->click();
+    return true;
+  }
+
+  // Runs 'action', answering the save prompt it shows with 'button'. False without a prompt.
+  bool answerSavePrompt(QMessageBox::StandardButton button, const std::function<void()>& action) {
+    bool answered = false;
+    QTimer answer;
+    answer.setInterval(20);
+    connect(&answer, &QTimer::timeout, this, [&] {
+      auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+      if (box != nullptr && box->objectName() == QStringLiteral("savePrompt")) {
+        answer.stop();
+        answered = closeMessageBox(button);
+      }
+    });
+    answer.start();
+    action();
+    answer.stop();
+    return answered;
   }
 
   // Opens the fixture in a tab of its own, or shows its tab if it is open already.

@@ -220,6 +220,10 @@ QString ModelDataStore::fingerprintOf(const QString& modelPath) {
   return it.value();
 }
 
+void ModelDataStore::forget(const QString& modelPath) {
+  _fingerprints.remove(QFileInfo(modelPath).absoluteFilePath());
+}
+
 ModelDataStore::Loaded ModelDataStore::load(const QString& modelPath) {
   Loaded loaded;
   const QString fingerprint = fingerprintOf(modelPath);

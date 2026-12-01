@@ -7,6 +7,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace sc::app {
@@ -38,6 +39,18 @@ public:
   QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
   bool setData(const QModelIndex& index, const QVariant& value, int role = Qt::EditRole) override;
   Qt::ItemFlags flags(const QModelIndex& index) const override;
+  // Rows drag out as node ids, to be dropped on an assembly (docs/designs/assembly-editor.md).
+  QStringList mimeTypes() const override;
+  QMimeData* mimeData(const QModelIndexList& indexes) const override;
+  Qt::DropActions supportedDragActions() const override { return Qt::CopyAction; }
+
+  // What mimeData wrote: the tree model the rows came from (compare it with live models only)
+  // and their node ids; nothing for other data.
+  struct DraggedNodes {
+    const AssemblyTreeModel* source = nullptr;
+    std::vector<core::NodeId> nodes;
+  };
+  static std::optional<DraggedNodes> draggedNodes(const QMimeData* data);
   QVariant headerData(int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
 
 Q_SIGNALS:

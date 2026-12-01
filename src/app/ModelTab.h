@@ -13,6 +13,7 @@
 #include "core/OccHandle.h"
 #include "core/PmiModel.h"
 #include "core/StepImporter.h"
+#include "core/Units.h"
 
 #include <TopoDS_Shape.hxx>
 
@@ -174,6 +175,8 @@ public:
   QString title() const;
   // Marks the stored data's path after an assembly was saved to it ('modelPath').
   void setSavedPath(const QString& modelPath);
+  // The unit the assembly was last saved in (Save writes in it again).
+  std::optional<core::LengthUnit>& saveUnit() { return _saveUnit; }
 
   // --- PMI ----------------------------------------------------------------------------
   const std::shared_ptr<const core::PmiModel>& pmi() const { return _pmi; }
@@ -270,6 +273,7 @@ private:
   std::unique_ptr<core::AssemblyEditor> _editor;
   QUndoStack* _undoStack = nullptr;
   QString _untitledName;
+  std::optional<core::LengthUnit> _saveUnit;
 
   std::vector<core::NodeId> _transparentParts;
   Highlight _highlight = Highlight::None;

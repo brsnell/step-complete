@@ -26,6 +26,7 @@
 #include "app/PmiPanel.h"
 #include "app/PreferencesDialog.h"
 #include "app/PropertiesPanel.h"
+#include "app/SaveJob.h"
 #include "app/SavedViewsDialog.h"
 #include "app/SectionPanel.h"
 #include "app/TabPane.h"
@@ -56,6 +57,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
+#include <QCloseEvent>
 #include <QColorDialog>
 #include <QDesktopServices>
 #include <QDialog>
@@ -64,6 +66,7 @@
 #include <QDockWidget>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -788,7 +791,7 @@ QString MainWindow::crashModelContext(const ModelTab* tab) const {
 
 void MainWindow::closeTab(ModelTab* tab) {
   TabPane* pane = paneOf(tab);
-  if (pane == nullptr) {
+  if (pane == nullptr || !confirmClose({tab})) {
     return;
   }
   if (tab == _tab) {
@@ -811,6 +814,9 @@ void MainWindow::closeTab(ModelTab* tab) {
 }
 
 void MainWindow::closeAllTabs() {
+  if (!confirmClose(allTabs())) {
+    return;
+  }
   activateTab(nullptr);
   for (TabPane* pane : panes()) {
     while (pane->count() > 0) {
@@ -826,6 +832,11 @@ void MainWindow::closeAllTabs() {
 void MainWindow::closeOtherTabs(ModelTab* keep) {
   TabPane* pane = paneOf(keep);
   if (pane == nullptr) {
+    return;
+  }
+  std::vector<ModelTab*> closing = pane->modelTabs();
+  closing.erase(std::remove(closing.begin(), closing.end(), keep), closing.end());
+  if (!confirmClose(closing)) {
     return;
   }
   activateTab(keep);
@@ -845,6 +856,13 @@ void MainWindow::closeTabsToTheRightOf(ModelTab* tab) {
     return;
   }
   const int index = pane->indexOf(tab);
+  std::vector<ModelTab*> closing;
+  for (int i = index + 1; i < pane->count(); ++i) {
+    closing.push_back(pane->tabAt(i));
+  }
+  if (!confirmClose(closing)) {
+    return;
+  }
   if (pane->indexOf(_tab) > index) {
     activateTab(tab); // the current tab is one of those closing
   }
@@ -942,6 +960,8 @@ void MainWindow::createDocks() {
   _treeView->setSelectionMode(QAbstractItemView::ExtendedSelection);
   _treeView->setUniformRowHeights(true); // fast scrolling in large assemblies
   _treeView->setContextMenuPolicy(Qt::CustomContextMenu);
+  _treeView->setDragEnabled(true); // rows onto an assembly's view (Add to Assembly)
+  _treeView->setDragDropMode(QAbstractItemView::DragOnly);
   connect(_treeView, &QWidget::customContextMenuRequested, this,
           [this](const QPoint& pos) { showContextMenu(_treeView->viewport(), pos); });
   showTreeOf(_tab);
@@ -1187,6 +1207,12 @@ void MainWindow::createActions() {
   open->setShortcut(QKeySequence::Open);
   _recentMenu = fileMenu->addMenu(tr("Open &Recent"));
   connect(_recentMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildRecentMenu);
+  _saveAction = fileMenu->addAction(tr("&Save"), this, [this] { saveCurrentAssembly(); });
+  _saveAction->setShortcut(QKeySequence::Save);
+  _saveAction->setStatusTip(tr("Save the assembly as a STEP file"));
+  _saveAsAction = fileMenu->addAction(tr("Save &As..."), this, [this] { saveAssemblyAs(_tab); });
+  _saveAsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
+  _saveAsAction->setStatusTip(tr("Save the assembly as a new STEP file"));
   _closeAction = fileMenu->addAction(tr("&Close"), this, &MainWindow::closeModel);
   _closeAction->setShortcut(QKeySequence::Close);
   _closeAction->setStatusTip(tr("Close the current file's tab"));
@@ -1209,7 +1235,8 @@ void MainWindow::createActions() {
   QAction* preferences = fileMenu->addAction(tr("&Preferences..."), this, &MainWindow::showPreferences);
   preferences->setMenuRole(QAction::PreferencesRole); // application menu on macOS
   fileMenu->addSeparator();
-  QAction* quit = fileMenu->addAction(tr("&Quit"), qApp, &QApplication::quit);
+  // Closing the window asks to save modified assemblies first; the app ends with its last window.
+  QAction* quit = fileMenu->addAction(tr("&Quit"), this, &QWidget::close);
   quit->setShortcut(QKeySequence::Quit);
 
   // --- Edit (assemblies, docs/designs/assembly-editor.md) -----------------------------
@@ -1234,6 +1261,9 @@ void MainWindow::createActions() {
   _deleteAction = editMenu->addAction(tr("&Delete"), this, &MainWindow::deleteSelected);
   _deleteAction->setShortcut(QKeySequence::Delete);
   _deleteAction->setStatusTip(tr("Remove the selected instances from the assembly"));
+  editMenu->addSeparator();
+  _insertFileAction = editMenu->addAction(tr("&Insert File..."), this, &MainWindow::insertFileDialog);
+  _insertFileAction->setStatusTip(tr("Copy a whole model file into the assembly without opening it"));
 
   // --- View -----------------------------------------------------------------
   QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
@@ -2351,6 +2381,9 @@ void MainWindow::updateActions() {
     _deleteAction->setEnabled(editable && hasSelection);
     _addToAssemblyMenu->setEnabled(hasSelection);
     _editAsAssemblyAction->setEnabled(hasModel && !_tab->isAssembly());
+    _saveAction->setEnabled(_tab->isAssembly());
+    _saveAsAction->setEnabled(_tab->isAssembly());
+    _insertFileAction->setEnabled(editable && !_import);
   }
   _exportGeometryAction->setEnabled(hasModel && !_export);
   _exportPartsListAction->setEnabled(hasModel);
@@ -2494,6 +2527,8 @@ void MainWindow::onImportFinished() {
   if (job == nullptr) {
     return;
   }
+  // Edit > Insert File's assembly, whatever the import's outcome: the next open is a file's own.
+  const QPointer<ModelTab> insertTarget = std::exchange(_insertInto, nullptr);
   if (_progress) {
     _progress->close();
     _progress->deleteLater();
@@ -2507,6 +2542,9 @@ void MainWindow::onImportFinished() {
     statusBar()->clearMessage();
     QMessageBox::warning(this, tr("Open File"),
                          tr("Could not open %1.\n\n%2").arg(fileName, QString::fromStdString(result.error)));
+  } else if (insertTarget && insertTarget->isAssembly()) {
+    // Edit > Insert File: into the assembly, no tab of its own.
+    insertModel(insertTarget, *job->index(), fileName, job->pmi() && !job->pmi()->isEmpty());
   } else if (std::unique_ptr<core::AssemblyEditor> editor =
                  core::AssemblyEditor::isOwnFile(*job->index()->document())
                      ? core::AssemblyEditor::reopen(*job->index())
@@ -2630,7 +2668,53 @@ void MainWindow::rebuildRecentMenu() {
   }
 }
 
+ModelTab* MainWindow::tabAt(const QPoint& windowPos) const {
+  for (QWidget* widget = childAt(windowPos); widget != nullptr; widget = widget->parentWidget()) {
+    if (auto* tab = qobject_cast<ModelTab*>(widget)) {
+      return tab;
+    }
+  }
+  return nullptr;
+}
+
+ModelTab* MainWindow::dropTargetFor(const QMimeData* data, const QPoint& windowPos, ModelTab** source) const {
+  const std::optional<AssemblyTreeModel::DraggedNodes> dragged = AssemblyTreeModel::draggedNodes(data);
+  if (!dragged) {
+    return nullptr;
+  }
+  ModelTab* from = nullptr;
+  for (ModelTab* tab : allTabs()) {
+    if (tab->treeModel() == dragged->source) {
+      from = tab; // compared, never dereferenced: the drag may outlive its model
+    }
+  }
+  ModelTab* target = tabAt(windowPos);
+  if (from == nullptr || target == nullptr || target == from || !target->isAssembly()) {
+    return nullptr;
+  }
+  if (source != nullptr) {
+    *source = from;
+  }
+  return target;
+}
+
+void MainWindow::dragMoveEvent(QDragMoveEvent* event) {
+  if (AssemblyTreeModel::draggedNodes(event->mimeData())) {
+    if (dropTargetFor(event->mimeData(), event->position().toPoint(), nullptr) != nullptr) {
+      event->acceptProposedAction();
+    } else {
+      event->ignore();
+    }
+    return;
+  }
+  QMainWindow::dragMoveEvent(event);
+}
+
 void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
+  if (AssemblyTreeModel::draggedNodes(event->mimeData())) {
+    event->acceptProposedAction(); // where it may drop is decided as it moves
+    return;
+  }
   const QList<QUrl> urls = event->mimeData()->urls();
   if (std::any_of(urls.begin(), urls.end(),
                   [](const QUrl& url) { return url.isLocalFile() && isCadFile(url.toLocalFile()); })) {
@@ -2639,6 +2723,16 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
 }
 
 void MainWindow::dropEvent(QDropEvent* event) {
+  if (const auto dragged = AssemblyTreeModel::draggedNodes(event->mimeData())) {
+    ModelTab* source = nullptr;
+    if (ModelTab* target = dropTargetFor(event->mimeData(), event->position().toPoint(), &source)) {
+      addNodesToAssembly(source, dragged->nodes, target);
+      event->acceptProposedAction();
+    } else {
+      event->ignore();
+    }
+    return;
+  }
   // Each model file opens in its own tab, in the order dropped, in the pane dropped on.
   for (QWidget* widget = childAt(event->position().toPoint()); widget != nullptr;
        widget = widget->parentWidget()) {
@@ -4260,9 +4354,12 @@ void MainWindow::fillAddToAssemblyMenu(QMenu* menu) {
 }
 
 ModelTab* MainWindow::addSelectionToAssembly(ModelTab* target) {
-  ModelTab* source = _tab;
+  return addNodesToAssembly(_tab, selectedNodes(), target);
+}
+
+ModelTab* MainWindow::addNodesToAssembly(ModelTab* source, const std::vector<core::NodeId>& nodes,
+                                         ModelTab* target) {
   const std::shared_ptr<const core::AssemblyIndex> model = source->scene()->model();
-  const std::vector<core::NodeId> nodes = selectedNodes();
   if (!model || nodes.empty() || target == source || (target != nullptr && !target->isAssembly())) {
     return nullptr;
   }
@@ -4343,6 +4440,197 @@ void MainWindow::deleteSelected() {
   _tab->recordEdit(nodes.size() == 1
                        ? tr("Delete %1").arg(QString::fromStdString(before->node(nodes.front()).name))
                        : tr("Delete %n items", nullptr, static_cast<int>(nodes.size())));
+}
+
+namespace {
+
+const char* const AssemblyDirKey = "assemblyEditor/lastDir";
+const char* const AssemblyUnitKey = "assemblyEditor/unit"; // "mm" or "in"
+
+core::LengthUnit rememberedSaveUnit() {
+  return QSettings().value(QLatin1String(AssemblyUnitKey)).toString() == QLatin1String("in")
+             ? core::LengthUnit::Inch
+             : core::LengthUnit::Millimeter;
+}
+
+} // namespace
+
+bool MainWindow::saveCurrentAssembly() {
+  if (!_tab->isAssembly()) {
+    return false;
+  }
+  if (_tab->path().isEmpty()) {
+    return saveAssemblyAs(_tab);
+  }
+  return saveAssembly(_tab, _tab->path(), _tab->saveUnit().value_or(rememberedSaveUnit()));
+}
+
+bool MainWindow::saveAssemblyAs(ModelTab* tab) {
+  if (tab == nullptr || !tab->isAssembly()) {
+    return false;
+  }
+  // The unit goes with the file type, so native file dialogs offer it too.
+  const QString millimetres = tr("STEP, millimetres (*.step *.stp)");
+  const QString inches = tr("STEP, inches (*.step *.stp)");
+  QSettings settings;
+  const core::LengthUnit unit = tab->saveUnit().value_or(rememberedSaveUnit());
+  QString filter = unit == core::LengthUnit::Inch ? inches : millimetres;
+  const QString start = tab->path().isEmpty()
+                            ? settings.value(QLatin1String(AssemblyDirKey), QDir::homePath()).toString() +
+                                  QLatin1Char('/') + tab->title() + QStringLiteral(".step")
+                            : tab->path();
+  QString path = QFileDialog::getSaveFileName(this, tr("Save Assembly As"), start,
+                                              millimetres + QStringLiteral(";;") + inches, &filter);
+  if (path.isEmpty()) {
+    return false;
+  }
+  const QString suffix = QFileInfo(path).suffix().toLower();
+  if (suffix != QLatin1String("step") && suffix != QLatin1String("stp")) {
+    path += QStringLiteral(".step");
+  }
+  const core::LengthUnit chosen = filter == inches ? core::LengthUnit::Inch : core::LengthUnit::Millimeter;
+  settings.setValue(QLatin1String(AssemblyUnitKey),
+                    chosen == core::LengthUnit::Inch ? QStringLiteral("in") : QStringLiteral("mm"));
+  settings.setValue(QLatin1String(AssemblyDirKey), QFileInfo(path).absolutePath());
+  return saveAssembly(tab, path, chosen);
+}
+
+bool MainWindow::saveAssembly(ModelTab* tab, const QString& path, core::LengthUnit unit) {
+  if (tab == nullptr || !tab->isAssembly()) {
+    return false;
+  }
+  const QString fileName = QFileInfo(path).fileName();
+  // Never over a file open in another tab: the editor does not write files it did not create
+  // (decision 1), and that tab would show a file that changed under it.
+  if (ModelTab* other = tabForPath(path); other != nullptr && other != tab) {
+    QMessageBox::warning(
+        this, tr("Save Assembly"),
+        tr("%1 is open in another tab. Close it first, or choose another name.").arg(fileName));
+    return false;
+  }
+  SaveJob job(tab->editor()->snapshot(), path, unit);
+  QProgressDialog progress(tr("Saving %1...").arg(fileName), QString(), 0, 100, this);
+  progress.setWindowModality(Qt::WindowModal);
+  progress.setMinimumDuration(400);
+  progress.setCancelButton(nullptr); // OCCT's writer cannot be stopped midway
+  progress.setValue(0);
+  QEventLoop loop;
+  connect(&job, &SaveJob::progress, &progress, [&progress](int percent, const QString& stage) {
+    progress.setLabelText(stage);
+    progress.setValue(std::min(percent, 99));
+  });
+  connect(&job, &SaveJob::finished, &loop, &QEventLoop::quit);
+  statusBar()->showMessage(tr("Saving %1...").arg(fileName));
+  job.start();
+  trackCrashActivity(&job);
+  loop.exec(QEventLoop::ExcludeUserInputEvents); // no edit may slip in before the dialog shows
+  progress.close();
+  const core::SaveResult& result = job.result();
+  if (!result.ok) {
+    statusBar()->clearMessage();
+    QMessageBox::warning(this, tr("Save Assembly"),
+                         tr("Could not save %1.\n\n%2").arg(fileName, QString::fromStdString(result.error)));
+    return false;
+  }
+  // The tab is that file's now: its name, the data kept for it (keyed by the new content), and
+  // Recent Files.
+  _modelStore.forget(path);
+  tab->setSavedPath(QFileInfo(path).absoluteFilePath());
+  tab->saveUnit() = unit;
+  QString error;
+  if (!tab->saveStoredData(_modelStore, &error)) {
+    QMessageBox::warning(this, tr("Model Data"),
+                         tr("The data kept for this model could not be written.\n\n%1").arg(error));
+  }
+  addRecentFile(tab->path());
+  refreshTabTitle(tab);
+  if (tab == _tab) {
+    refreshWindowTitle();
+  }
+  QString message = tr("Saved %1.").arg(fileName);
+  if (result.tessellated) {
+    message += tr(" It holds mesh parts, so it is AP242: older CAD software may not open it.");
+  }
+  statusBar()->showMessage(message, result.tessellated ? 15000 : 6000);
+  return true;
+}
+
+bool MainWindow::confirmClose(const std::vector<ModelTab*>& tabs) {
+  for (ModelTab* tab : tabs) {
+    if (!tab->isModified()) {
+      continue;
+    }
+    activateTab(tab); // the assembly asked about is the one shown
+    QMessageBox box(QMessageBox::Warning, tr("Close Assembly"),
+                    tr("Save the changes to %1 before closing?").arg(tab->title()),
+                    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
+    box.setObjectName(QStringLiteral("savePrompt"));
+    box.setInformativeText(tr("Your changes are lost if you don't save them."));
+    box.setDefaultButton(QMessageBox::Save);
+    switch (box.exec()) {
+    case QMessageBox::Save:
+      if (!saveCurrentAssembly()) {
+        return false;
+      }
+      break;
+    case QMessageBox::Discard:
+      break;
+    default:
+      return false;
+    }
+  }
+  return true;
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+  if (confirmClose(allTabs())) {
+    event->accept();
+  } else {
+    event->ignore();
+  }
+}
+
+void MainWindow::insertFileDialog() {
+  if (!_tab->isAssembly()) {
+    return;
+  }
+  QSettings settings;
+  const QString path = QFileDialog::getOpenFileName(
+      this, tr("Insert File"), settings.value(QLatin1String(LastDirKey)).toString(), openFilters());
+  if (!path.isEmpty()) {
+    settings.setValue(QLatin1String(LastDirKey), QFileInfo(path).absolutePath());
+    insertFile(path);
+  }
+}
+
+void MainWindow::insertFile(const QString& path) {
+  if (!_tab->isAssembly() || _import) {
+    return;
+  }
+  if (ModelTab* open = tabForPath(path); open != nullptr && open->model()) {
+    insertModel(_tab, *open->model(), QFileInfo(path).fileName(), open->pmi() && !open->pmi()->isEmpty());
+    return;
+  }
+  _insertInto = _tab; // onImportFinished copies the model in rather than opening a tab
+  openFile(path);
+}
+
+void MainWindow::insertModel(ModelTab* target, const core::AssemblyIndex& model, const QString& fileName,
+                             bool hasPmi) {
+  const std::vector<std::string> added = target->editor()->add(
+      model, model.roots(), target->editor()->rootPathId(), core::AddPlacement::AsInSource);
+  if (added.empty()) {
+    statusBar()->showMessage(tr("%1 has nothing to insert.").arg(fileName), 5000);
+    return;
+  }
+  target->recordEdit(tr("Insert %1").arg(fileName));
+  if (target == _tab) {
+    selectPathIds(added);
+    target->viewport()->fitAll();
+  }
+  statusBar()->showMessage(tr("Inserted %1 into %2.").arg(fileName, target->title()) +
+                               (hasPmi ? tr(" PMI is not copied.") : QString()),
+                           6000);
 }
 
 } // namespace sc::app

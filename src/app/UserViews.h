@@ -53,6 +53,9 @@ public:
   // Writes the whole document (atomically). A document that could not be read is kept beside it
   // as "<name>.unreadable" rather than lost. Returns false with a reason on failure.
   bool save(const QString& modelPath, const QJsonObject& data, QString* error = nullptr);
+  // The file at 'modelPath' was written (an assembly saved over it): its content, so the key its
+  // data is kept under, is read again next time.
+  void forget(const QString& modelPath);
 
 private:
   QString documentPath(const QString& fingerprint) const;

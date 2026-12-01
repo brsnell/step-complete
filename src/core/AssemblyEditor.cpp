@@ -481,8 +481,9 @@ SaveResult saveAssembly(const AssemblyIndex& snapshot, const std::string& utf8Pa
     parameters.WriteUnit = stepUnit(unit);
     // AP214, unless a part is a mesh: AP214 cannot hold triangles, AP242 writes them as tessellated
     // geometry (docs/designs/assembly-editor.md, decision 11).
-    parameters.WriteSchema = hasMeshOnlyFaces(snapshot) ? DESTEP_Parameters::WriteMode_StepSchema_AP242DIS
-                                                        : DESTEP_Parameters::WriteMode_StepSchema_AP214IS;
+    result.tessellated = hasMeshOnlyFaces(snapshot);
+    parameters.WriteSchema = result.tessellated ? DESTEP_Parameters::WriteMode_StepSchema_AP242DIS
+                                                : DESTEP_Parameters::WriteMode_StepSchema_AP214IS;
     parameters.WriteTessellated = DESTEP_Parameters::RWMode_Tessellated_OnNoBRep;
     parameters.WriteName = true;
     parameters.WriteColor = true;

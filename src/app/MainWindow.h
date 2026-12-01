@@ -198,14 +198,24 @@ public:
   // Add to Assembly: copies the current tab's selected nodes into 'target' (an assembly tab);
   // null makes a new assembly first. Returns the assembly they went into, or null.
   ModelTab* addSelectionToAssembly(ModelTab* target);
+  // The same for 'nodes' of 'source' (a drag from its Assembly tree, dropped on 'target').
+  ModelTab* addNodesToAssembly(ModelTab* source, const std::vector<core::NodeId>& nodes, ModelTab* target);
   // File > Edit as New Assembly: copies the whole current model into a new assembly.
   ModelTab* editAsNewAssembly();
   void duplicateSelected();
   void deleteSelected();
   std::vector<ModelTab*> assemblyTabs() const;
+  // Writes the assembly in 'tab' to 'path' as STEP and makes the tab that file's (decision 11).
+  // Waits for the save; false (with a message) if it failed.
+  bool saveAssembly(ModelTab* tab, const QString& path, core::LengthUnit unit);
+  // Edit > Insert File: copies a file's whole model into the current assembly, reading it first
+  // unless it is open.
+  void insertFile(const QString& path);
 
 protected:
+  void closeEvent(QCloseEvent* event) override;
   void dragEnterEvent(QDragEnterEvent* event) override;
+  void dragMoveEvent(QDragMoveEvent* event) override;
   void dropEvent(QDropEvent* event) override;
 
 private:
@@ -287,6 +297,10 @@ private:
   void afterVisibilityChange();
   void showContextMenu(QWidget* source, const QPoint& pos);
   void fillAddToAssemblyMenu(QMenu* menu);
+  // The tab whose view is at 'windowPos' (in this window's coordinates), or null.
+  ModelTab* tabAt(const QPoint& windowPos) const;
+  // Where dragged Assembly tree rows may go: an assembly other than the one they came from.
+  ModelTab* dropTargetFor(const QMimeData* data, const QPoint& windowPos, ModelTab** source) const;
   // Shows a new assembly tab's first snapshot (the docks follow it: it is current).
   void showAssembly(ModelTab* tab);
   // Shows the assembly's new snapshot after an edit, an undo or a redo, keeping what the view
@@ -295,6 +309,13 @@ private:
   std::vector<std::string> pathIdsOf(const std::vector<core::NodeId>& nodes) const;
   void selectPathIds(const std::vector<std::string>& ids);
   QString nextAssemblyName() const;
+  bool saveCurrentAssembly(); // File > Save: Save As until the assembly has a file
+  bool saveAssemblyAs(ModelTab* tab);
+  void insertFileDialog();
+  void insertModel(ModelTab* target, const core::AssemblyIndex& model, const QString& fileName, bool hasPmi);
+  // Asks to save each modified assembly among 'tabs' before they close. False: the user
+  // cancelled, or a save failed; nothing may close.
+  bool confirmClose(const std::vector<ModelTab*>& tabs);
   void refreshTabTitle(ModelTab* tab);
   void refreshWindowTitle();
   void updateActions();
@@ -449,6 +470,10 @@ private:
   QAction* _closeAction = nullptr;
   QUndoGroup* _undoGroup = nullptr; // the current assembly tab's undo stack is the active one
   QAction* _newAssemblyAction = nullptr;
+  QAction* _saveAction = nullptr;
+  QAction* _saveAsAction = nullptr;
+  QAction* _insertFileAction = nullptr;
+  QPointer<ModelTab> _insertInto; // the assembly the running import goes into, if any
   QAction* _editAsAssemblyAction = nullptr;
   QAction* _undoAction = nullptr;
   QAction* _redoAction = nullptr;
