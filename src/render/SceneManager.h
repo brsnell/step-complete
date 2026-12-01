@@ -53,6 +53,13 @@ public:
   // and color are unchanged are kept, so only the instances are rebuilt. Every part is shown
   // again, without its transparency, color or explode offset: the caller puts those back.
   void updateModel(std::shared_ptr<const core::AssemblyIndex> index);
+  // Shows a version of the model that differs only in placements (an assembly editor's move):
+  // every part keeps its presentation, look and visibility and is placed again. Falls back to
+  // updateModel when the structure differs.
+  void updatePlacements(std::shared_ptr<const core::AssemblyIndex> index);
+  // The presentations drawing the visible parts below 'nodes' (for the placement gizmo, which
+  // moves them while it is dragged).
+  std::vector<OccHandle<AIS_InteractiveObject>> presentationsOf(const std::vector<core::NodeId>& nodes) const;
   void clear();
   const std::shared_ptr<const core::AssemblyIndex>& model() const { return _index; }
 

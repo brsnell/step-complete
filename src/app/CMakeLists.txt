@@ -30,6 +30,8 @@ add_library(sc_app STATIC
   ExportJob.cpp
   SaveJob.h
   SaveJob.cpp
+  PlacementPanel.h
+  PlacementPanel.cpp
   ClashDialog.h
   ClashDialog.cpp
   ClashJob.h

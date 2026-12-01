@@ -544,6 +544,66 @@ INSTANTIATE_TEST_SUITE_P(Models, AssemblyEditorModels,
                            return name;
                          });
 
+TEST(AssemblyEditor, AMoveKeepsTheSnapshotsDocumentAndSavingUsesAnExactCopy) {
+  Source source;
+  core::AssemblyEditor editor("Assembly 1");
+  const auto pair = editor.add(source.index, {source.firstPair}, editor.rootPathId());
+  const auto added = editor.snapshot();
+  EXPECT_TRUE(added->documentHasPlacements());
+  EXPECT_EQ(editor.exactSnapshot(), added);
+
+  // A move: the same document, the new placements in the nodes only.
+  ASSERT_TRUE(editor.transform(pair, translation(0, 0, 25)));
+  const auto moved = editor.snapshot();
+  EXPECT_EQ(moved->document(), added->document());
+  EXPECT_FALSE(moved->documentHasPlacements());
+  const core::NodeId pairNode = moved->nodeForPathId(pair.front());
+  expectNear(worldOrigin(*moved, pairNode), gp_XYZ(10, 10, 35));
+  expectNear(worldOrigin(*moved, moved->node(pairNode).children.at(1)), gp_XYZ(30, 10, 35));
+  Bnd_Box box;
+  BRepBndLib::AddOptimal(moved->worldShape(moved->node(pairNode).children.at(0)), box, false, false);
+  EXPECT_NEAR(box.CornerMin().Z(), 35.0, 1e-6); // shapes are placed from the nodes
+
+  // The exact snapshot has its own document with the same placements and ids; it is kept.
+  const auto exact = editor.exactSnapshot();
+  EXPECT_TRUE(exact->documentHasPlacements());
+  EXPECT_NE(exact->document(), moved->document());
+  EXPECT_EQ(exact->pathIds(), moved->pathIds());
+  expectNear(worldOrigin(*exact, exact->nodeForPathId(pair.front())), gp_XYZ(10, 10, 35));
+  EXPECT_EQ(editor.exactSnapshot(), exact);
+
+  // Undoing and redoing the move stays on the document; a structural edit copies it again.
+  ASSERT_TRUE(editor.undo());
+  EXPECT_EQ(editor.snapshot()->document(), added->document());
+  expectNear(worldOrigin(*editor.snapshot(), pairNode), gp_XYZ(10, 10, 10));
+  ASSERT_TRUE(editor.redo());
+  expectNear(worldOrigin(*editor.snapshot(), pairNode), gp_XYZ(10, 10, 35));
+  editor.duplicate(pair);
+  EXPECT_TRUE(editor.snapshot()->documentHasPlacements());
+  EXPECT_NE(editor.snapshot()->document(), added->document());
+
+  // Saving after a move writes where the parts are now; the lagging snapshot is refused.
+  ASSERT_TRUE(editor.transform(pair, translation(0, 0, -5)));
+  EXPECT_FALSE(
+      core::saveAssembly(*editor.snapshot(), test::tempPath("refused.step"), core::LengthUnit::Millimeter)
+          .ok);
+  const std::string path = test::tempPath("moved.step");
+  ASSERT_TRUE(editor.save(path, core::LengthUnit::Millimeter).ok);
+  const core::ImportResult reread = core::importStep(path, {false, false, {}});
+  ASSERT_TRUE(reread.ok);
+  const core::AssemblyIndex rereadIndex(reread.document);
+  expectNear(worldOrigin(rereadIndex, nodeNamed(rereadIndex, "Pin pair", 0)), gp_XYZ(10, 10, 30), 1e-4);
+  std::filesystem::remove(path);
+}
+
+TEST(AssemblyIndex, PlacementsOnlyFromTheSameStructure) {
+  const core::AssemblyIndex fixture(test::buildFixtureAssembly(false));
+  const core::AssemblyIndex other(test::buildFixtureAssembly(true));
+  EXPECT_NO_THROW((void)fixture.withPlacementsOf(other)); // the same tree, one instance hidden
+  core::AssemblyEditor editor("Assembly 1");
+  EXPECT_THROW((void)fixture.withPlacementsOf(*editor.snapshot()), std::invalid_argument);
+}
+
 TEST(AssemblyIndex, IdentityNeedsOneIdPerNode) {
   const auto document = test::buildFixtureAssembly(false);
   EXPECT_THROW(core::AssemblyIndex(document, core::AssemblyIndex::Identity{{"a"}, {"b"}}),

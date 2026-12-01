@@ -30,5 +30,6 @@ int main(int argc, char** argv) {
   failures += sc::test::runComparisonSceneTests(argc, argv);
   failures += sc::test::runMarkupSceneTests(argc, argv);
   failures += sc::test::runMultiViewportTests(argc, argv);
+  failures += sc::test::runPlacementGizmoTests(argc, argv);
   return failures == 0 ? 0 : 1;
 }

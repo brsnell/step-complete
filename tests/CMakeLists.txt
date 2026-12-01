@@ -56,6 +56,7 @@ add_executable(sc_render_tests
   render/test_comparison_scene.cpp
   render/test_markup_scene.cpp
   render/test_multi_viewport.cpp
+  render/test_placement_gizmo.cpp
 )
 target_link_libraries(sc_render_tests PRIVATE sc::render sc_test_support Qt6::Test)
 sc_target_defaults(sc_render_tests)
@@ -91,6 +92,7 @@ add_executable(sc_app_tests
   app/test_markup_panel.cpp
   app/test_crash_reports.cpp
   app/test_explode_panel.cpp
+  app/test_placement_panel.cpp
 )
 target_link_libraries(sc_app_tests PRIVATE sc::app sc_test_support Qt6::Test)
 sc_target_defaults(sc_app_tests)

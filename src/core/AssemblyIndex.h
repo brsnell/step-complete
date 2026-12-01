@@ -82,6 +82,15 @@ public:
   // Throws std::invalid_argument unless both lists have one id per node.
   AssemblyIndex(const DocumentPtr& document, Identity identity);
 
+  // A copy of this index with the node placements of 'placed', which has the same structure node
+  // for node (throws std::invalid_argument otherwise). An assembly editor's move publishes it
+  // without copying its document again: the document's component locations then lag behind the
+  // nodes', so documentHasPlacements() is false. Everything this class answers comes from the
+  // nodes; what reads placements from the document itself (a STEP or glTF writer) needs an index
+  // whose document has them.
+  AssemblyIndex withPlacementsOf(const AssemblyIndex& placed) const;
+  bool documentHasPlacements() const { return _documentHasPlacements; }
+
   const DocumentPtr& document() const { return _document; }
   bool isEmpty() const { return _nodes.empty(); }
 
@@ -143,6 +152,7 @@ private:
 
   DocumentPtr _document;
   Identity _identity; // empty: ids come from the labels
+  bool _documentHasPlacements = true;
   std::vector<AssemblyNode> _nodes;
   std::vector<NodeId> _roots;
   std::vector<NodeId> _partInstances;

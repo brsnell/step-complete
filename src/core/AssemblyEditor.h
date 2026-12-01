@@ -58,6 +58,10 @@ public:
   static std::unique_ptr<AssemblyEditor> reopen(const AssemblyIndex& model);
 
   const std::shared_ptr<const AssemblyIndex>& snapshot() const { return _snapshot; }
+  // The snapshot, with a document that holds its placements: after a move, snapshot() keeps the
+  // previous document (AssemblyIndex::withPlacementsOf), which saving and the glTF and OBJ
+  // writers cannot use. Copies the document once per state, when first asked.
+  std::shared_ptr<const AssemblyIndex> exactSnapshot();
   std::string rootPathId() const;
 
   // --- Edits: each is one undo step; false (or nothing created) when nothing changed -----------
@@ -84,15 +88,20 @@ public:
   void clearHistory();
 
   // Writes the current snapshot as STEP (see saveAssembly).
-  SaveResult save(const std::string& utf8Path, LengthUnit unit, const ProgressCallback& progress = {}) const;
+  SaveResult save(const std::string& utf8Path, LengthUnit unit, const ProgressCallback& progress = {});
 
 private:
   struct SourceCopies;
 
+  // What an undo step changed: a move only changes placements, so its snapshot keeps the
+  // previous document (exactSnapshot).
+  enum class EditKind { Structure, Move };
+
   template <typename Change>
-  bool edit(Change&& change);
+  bool edit(EditKind kind, Change&& change);
   void removeOrphans();
-  void refresh();
+  void refresh(EditKind kind);
+  std::shared_ptr<const AssemblyIndex> copySnapshot() const;
   NodeId liveNode(const std::string& pathId) const;
   // The selected instances that can be edited: known, not the root, not inside another of them,
   // and one per component label (two paths through a shared definition are one component).
@@ -105,6 +114,9 @@ private:
   std::unique_ptr<AssemblyIndex> _live; // over _document, for resolving ids
   std::unordered_map<std::string, NodeId> _liveIds;
   std::shared_ptr<const AssemblyIndex> _snapshot;
+  std::shared_ptr<const AssemblyIndex> _exact; // exactSnapshot's copy of the current state
+  std::vector<EditKind> _done;                 // beside OCAF's undo history, newest last
+  std::vector<EditKind> _undone;               // beside its redo history
   std::vector<std::unique_ptr<SourceCopies>> _copies;
 };
 

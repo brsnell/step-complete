@@ -23,6 +23,7 @@
 #include "app/MaterialDialog.h"
 #include "app/MeasurementsPanel.h"
 #include "app/PartsListDialog.h"
+#include "app/PlacementPanel.h"
 #include "app/PmiPanel.h"
 #include "app/PreferencesDialog.h"
 #include "app/PropertiesPanel.h"
@@ -41,6 +42,7 @@
 #include "render/MarkupScene.h"
 #include "render/MeasureTool.h"
 #include "render/OcctViewport.h"
+#include "render/PlacementGizmo.h"
 #include "render/PmiScene.h"
 #include "render/SceneManager.h"
 #include "render/SceneStyle.h"
@@ -663,6 +665,8 @@ void MainWindow::enterTab() {
   syncActionsToTab();
   rebuildSavedViewsMenu();
   _undoGroup->setActiveStack(tab->undoStack()); // null: Undo and Redo are disabled
+  _placementDock->setVisible(tab->isAssembly());
+  updatePlacement();
   refreshWindowTitle();
   setCrashContext(CrashContext::Model, crashModelContext(tab));
   statusBar()->clearMessage();
@@ -1148,6 +1152,16 @@ void MainWindow::createDocks() {
   connect(_explodePanel, &ExplodePanel::distanceChanged, this, &MainWindow::setExplodeDistance);
   connect(_explodePanel, &ExplodePanel::collapseRequested, this, [this] { setExploded(false); });
 
+  // Assemblies (docs/designs/assembly-editor.md): shown while an assembly is current.
+  _placementPanel = new PlacementPanel(this);
+  _placementDock = new QDockWidget(tr("Placement"), this);
+  _placementDock->setObjectName(QStringLiteral("PlacementDock"));
+  _placementDock->setWidget(_placementPanel);
+  addDockWidget(Qt::RightDockWidgetArea, _placementDock);
+  _placementDock->hide();
+  connect(_placementPanel, &PlacementPanel::placementRequested, this, &MainWindow::placeSelectedInstance);
+  connect(_placementPanel, &PlacementPanel::moveRequested, this, &MainWindow::moveSelectedInstances);
+
   _markupPanel = new MarkupPanel(this);
   _markupDock = new QDockWidget(tr("Markup"), this);
   _markupDock->setObjectName(QStringLiteral("MarkupDock"));
@@ -1583,6 +1597,7 @@ void MainWindow::createMeasureMenu() {
 }
 
 void MainWindow::applyMeasureOptions() {
+  _placementPanel->setUnit(_measureOptions.lengthUnit, _measureOptions.decimals);
   // New results use the new units; existing results keep the text they were measured with.
   for (ModelTab* tab : allTabs()) {
     tab->measureTool()->setDisplayOptions(_measureOptions);
@@ -1645,6 +1660,7 @@ void MainWindow::setMeasureMode(int mode) {
     statusBar()->clearMessage();
   }
   updateActions();
+  updatePlacement(); // measuring takes the clicks in the view
 }
 
 void MainWindow::onPickProgress(int picked, int required) {
@@ -2772,6 +2788,7 @@ void MainWindow::onTreeSelectionChanged() {
   const std::vector<core::NodeId> nodes = selectedNodes();
   _properties->showSelection(nodes);
   updateActions();
+  updatePlacement();
   if (_syncingSelection) {
     return;
   }
@@ -2829,7 +2846,26 @@ void MainWindow::onViewportSelectionChanged() {
   _syncingSelection = true;
   QItemSelection selection;
   QModelIndex first;
-  for (const core::NodeId part : _tab->scene()->selectedParts()) {
+  std::vector<core::NodeId> picked = _tab->scene()->selectedParts();
+  if (_tab->isAssembly() && _tab->scene()->model()) {
+    // In an assembly a click picks the instance the part belongs to, under the root: moving a
+    // part inside a sub-assembly moves it in every copy of that sub-assembly
+    // (docs/designs/assembly-editor.md, decision 6), so that is chosen in the tree on purpose.
+    const core::AssemblyIndex& index = *_tab->scene()->model();
+    std::vector<core::NodeId> instances;
+    for (core::NodeId node : picked) {
+      while (index.node(node).parent != core::NoNode &&
+             index.node(index.node(node).parent).parent != core::NoNode) {
+        node = index.node(node).parent;
+      }
+      if (std::find(instances.begin(), instances.end(), node) == instances.end()) {
+        instances.push_back(node);
+      }
+    }
+    picked = instances;
+    _tab->scene()->select(picked); // the whole instance is highlighted
+  }
+  for (const core::NodeId part : picked) {
     // A part the filter hides stays selected in 3D but has no row to select.
     const QModelIndex index = _tab->treeProxy()->mapFromSource(_tab->treeModel()->indexOf(part));
     if (index.isValid()) {
@@ -3047,6 +3083,7 @@ void MainWindow::setExploded(bool on) {
   if (!stopped.isEmpty()) {
     statusBar()->showMessage(tr("Exploded view: turned off %1.").arg(stopped.join(tr(", "))), 6000);
   }
+  updatePlacement(); // exploded parts are not placed
 }
 
 void MainWindow::setExplodeDistance(int percent) {
@@ -3278,7 +3315,10 @@ void MainWindow::exportGeometryTo(const QString& path, const core::GeometryExpor
 
   // The job keeps the model alive, so closing or replacing it meanwhile is safe; the export
   // simply finishes with the parts it was given.
-  _export = new ExportJob(index, std::move(parts), path, options, this);
+  // An assembly's glTF and OBJ writers read placements from its document: after a move, only the
+  // exact snapshot has them (core::AssemblyEditor::exactSnapshot; the node ids are the same).
+  _export = new ExportJob(_tab->isAssembly() ? _tab->editor()->exactSnapshot() : index, std::move(parts),
+                          path, options, this);
   const QString name = QFileInfo(path).fileName();
   _exportProgress = new QProgressDialog(tr("Exporting %1...").arg(name), tr("Cancel"), 0, 100, this);
   _exportProgress->setWindowTitle(tr("Export Geometry"));
@@ -4184,6 +4224,13 @@ ModelTab* MainWindow::newAssembly() {
 void MainWindow::showAssembly(ModelTab* tab) {
   _undoGroup->addStack(tab->undoStack());
   connect(tab, &ModelTab::modelEdited, this, [this, tab] { applySnapshot(tab); });
+  connect(tab->placementGizmo(), &render::PlacementGizmo::released, this, [this, tab](const gp_Trsf& world) {
+    if (tab == _tab) {
+      moveSelectedInstances(world);
+    }
+  });
+  connect(tab->placementGizmo(), &render::PlacementGizmo::cancelled, this,
+          [tab] { tab->viewport()->invalidateScene(); });
   connect(tab, &ModelTab::modifiedChanged, this, [this, tab] {
     refreshTabTitle(tab);
     if (tab == _tab) {
@@ -4191,6 +4238,7 @@ void MainWindow::showAssembly(ModelTab* tab) {
     }
   });
   activateTab(tab); // the panels now show the new, still empty, tab
+  _placementDock->show();
   const std::shared_ptr<const core::AssemblyIndex>& snapshot = tab->editor()->snapshot();
   tab->scene()->setModel(snapshot);
   tab->sectionTool()->setBounds(tab->scene()->boundingBox(snapshot->roots()));
@@ -4293,8 +4341,18 @@ void MainWindow::applySnapshot(ModelTab* tab) {
     setExploded(false);
   }
   tab->clearHighlight(tab->highlight());
+  if (render::PlacementGizmo* gizmo = tab->placementGizmo()) {
+    gizmo->detach(); // its parts may be rebuilt; it comes back with the selection
+  }
 
-  tab->scene()->updateModel(after);
+  // A move (the snapshot kept its document) only places the parts again.
+  const bool moved =
+      before && before->document() == after->document() && before->nodes().size() == after->nodes().size();
+  if (moved) {
+    tab->scene()->updatePlacements(after);
+  } else {
+    tab->scene()->updateModel(after);
+  }
   tab->resetExplodeLayout();
   std::vector<core::NodeId> hide;
   std::vector<core::NodeId> seeThrough;
@@ -4508,7 +4566,7 @@ bool MainWindow::saveAssembly(ModelTab* tab, const QString& path, core::LengthUn
         tr("%1 is open in another tab. Close it first, or choose another name.").arg(fileName));
     return false;
   }
-  SaveJob job(tab->editor()->snapshot(), path, unit);
+  SaveJob job(tab->editor()->exactSnapshot(), path, unit); // made here: the editor is not thread-safe
   QProgressDialog progress(tr("Saving %1...").arg(fileName), QString(), 0, 100, this);
   progress.setWindowModality(Qt::WindowModal);
   progress.setMinimumDuration(400);
@@ -4631,6 +4689,86 @@ void MainWindow::insertModel(ModelTab* target, const core::AssemblyIndex& model,
   statusBar()->showMessage(tr("Inserted %1 into %2.").arg(fileName, target->title()) +
                                (hasPmi ? tr(" PMI is not copied.") : QString()),
                            6000);
+}
+
+std::vector<core::NodeId> MainWindow::selectedInstances() const {
+  std::vector<core::NodeId> nodes;
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
+  if (!_tab->isAssembly() || !index) {
+    return nodes;
+  }
+  for (const core::NodeId node : selectedNodes()) {
+    if (index->node(node).parent != core::NoNode) {
+      nodes.push_back(node);
+    }
+  }
+  return nodes;
+}
+
+void MainWindow::updatePlacement() {
+  if (_placementPanel == nullptr) {
+    return; // still building the window
+  }
+  const std::vector<core::NodeId> nodes = selectedInstances();
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
+  PlacementPanel::Target target;
+  if (!nodes.empty() && !_tab->isExploded()) {
+    target.count = static_cast<int>(nodes.size());
+    const Bnd_Box box = _tab->scene()->boundingBox(nodes);
+    if (!box.IsVoid()) {
+      target.centre = gp_Pnt((box.CornerMin().XYZ() + box.CornerMax().XYZ()) / 2.0);
+    }
+    const core::AssemblyNode& first = index->node(nodes.front());
+    const core::AssemblyNode& parent = index->node(first.parent);
+    target.name = QString::fromStdString(first.name);
+    target.parentWorld = parent.location.Transformation();
+    target.local = target.parentWorld.Inverted() * first.location.Transformation();
+    // An instance inside a sub-assembly that is used more than once moves in every copy.
+    target.sharedBy = parent.parent == core::NoNode ? 1 : index->instanceCount(parent.id);
+  }
+  _placementPanel->setTarget(target);
+
+  if (render::PlacementGizmo* gizmo = _tab->placementGizmo()) {
+    // The handles take clicks in the view: not while another tool does.
+    const bool free = !_tab->measureTool()->isActive() && !_tab->sectionTool()->isPicking() &&
+                      !_tab->markupScene()->isPickingNote() && !_tab->markupScene()->isSketching();
+    if (target.count > 0 && free) {
+      gizmo->attach(_tab->scene()->presentationsOf(nodes), target.centre);
+    } else {
+      gizmo->detach();
+    }
+    _tab->viewport()->invalidateScene();
+  }
+}
+
+void MainWindow::placeSelectedInstance(const gp_Trsf& local) {
+  const std::vector<core::NodeId> nodes = selectedInstances();
+  if (nodes.size() != 1 || _tab->isExploded()) {
+    return;
+  }
+  const std::shared_ptr<const core::AssemblyIndex> index = _tab->scene()->model();
+  if (_tab->editor()->setLocation(index->pathId(nodes.front()), local)) {
+    _tab->recordEdit(tr("Place %1").arg(QString::fromStdString(index->node(nodes.front()).name)));
+  }
+}
+
+void MainWindow::moveSelectedInstances(const gp_Trsf& world) {
+  const std::vector<core::NodeId> nodes = selectedInstances();
+  if (nodes.empty() || _tab->isExploded()) {
+    updatePlacement(); // a drag that cannot apply: the parts go back where they are
+    return;
+  }
+  const std::shared_ptr<const core::AssemblyIndex> index = _tab->scene()->model();
+  if (!_tab->editor()->transform(pathIdsOf(nodes), world)) {
+    updatePlacement();
+    return;
+  }
+  gp_XYZ axis;
+  double angle = 0.0;
+  const bool turned = world.GetRotation(axis, angle) && std::abs(angle) > 1e-12;
+  const QString what = nodes.size() == 1 ? QString::fromStdString(index->node(nodes.front()).name)
+                                         : tr("%n items", nullptr, static_cast<int>(nodes.size()));
+  _tab->recordEdit(turned ? tr("Turn %1").arg(what) : tr("Move %1").arg(what));
 }
 
 } // namespace sc::app

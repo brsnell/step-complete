@@ -6,6 +6,9 @@ add_library(sc_render STATIC
   SceneStyle.cpp
   SceneManager.h
   SceneManager.cpp
+  PlacementGizmo.h
+  PlacementGizmo.cpp
+  TrsfMetaType.h
   WitnessPresentation.h
   WitnessPresentation.cpp
   MeasureTool.h
