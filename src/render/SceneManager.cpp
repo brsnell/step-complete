@@ -92,7 +92,7 @@ private:
   template <typename Function>
   void forEachDrawer(Function function) {
     function(myDrawer);
-    // The map's typedef is gone in OCCT 8, so take the type from the member.
+    // OCCT 8 has no typedef for the map, so take the type from the member.
     using ShapeDrawerMap = std::decay_t<decltype(myShapeColors)>;
     for (ShapeDrawerMap::Iterator it(myShapeColors); it.More(); it.Next()) {
       function(it.Value());

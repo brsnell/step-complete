@@ -56,7 +56,7 @@ void appendLayers(const OccHandle<XCAFDoc_LayerTool>& layerTool, const TDF_Label
   }
 }
 
-// Iterates any NCollection map type without naming it (typedef names differ between OCCT 7 and 8).
+// Iterates any NCollection map type without naming it (OCCT 8 deprecates the typedef names).
 template <class Map, class Fn>
 void forEachEntry(const Map& map, Fn&& visit) {
   for (typename Map::Iterator it(map); it.More(); it.Next()) {

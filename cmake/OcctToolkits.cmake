@@ -1,7 +1,4 @@
-# Maps the OCCT toolkits we need to imported targets, hiding naming differences
-# between OCCT versions. OCCT 7.8 merged the STEP toolkits (TKSTEP, TKSTEPBase,
-# TKSTEPAttr, TKSTEP209, TKXDESTEP) into TKDESTEP, and the IGES ones (TKIGES, TKXDEIGES)
-# into TKDEIGES; TKSTL became TKDESTL. The OBJ and glTF readers live in TKRWMesh before 7.8.
+# Maps the OCCT toolkits we need to imported targets.
 #
 # Defines interface targets:
 #   sc::occt_foundation  - kernel, math, geometry, topology
@@ -12,21 +9,16 @@ if(NOT OpenCASCADE_VERSION)
   set(OpenCASCADE_VERSION "${OpenCASCADE_MAJOR_VERSION}.${OpenCASCADE_MINOR_VERSION}.${OpenCASCADE_MAINTENANCE_VERSION}")
 endif()
 
-if(OpenCASCADE_VERSION VERSION_LESS 7.6)
-  message(FATAL_ERROR "OCCT >= 7.6 is required (found ${OpenCASCADE_VERSION}); 8.0.x is recommended")
+if(OpenCASCADE_VERSION VERSION_LESS 8.0)
+  message(FATAL_ERROR "OCCT 8.0 or newer is required (found ${OpenCASCADE_VERSION}). On Ubuntu 24.04, "
+                      "see the README for a prebuilt OCCT; elsewhere, use the vcpkg presets.")
 endif()
 
 set(_sc_occt_foundation TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKGeomAlgo TKTopAlgo TKPrim
                         TKShHealing TKMesh TKBO)
 set(_sc_occt_visual     TKService TKV3d TKOpenGl)
-set(_sc_occt_data       TKCDF TKLCAF TKCAF TKXSBase TKXCAF TKBinL TKBin TKBinXCAF TKRWMesh)
-
-if(OpenCASCADE_VERSION VERSION_GREATER_EQUAL 7.8)
-  # 7.8 also moved the OBJ and glTF writers out of TKRWMesh.
-  list(APPEND _sc_occt_data TKDE TKDESTEP TKDEIGES TKDESTL TKDEOBJ TKDEGLTF)
-else()
-  list(APPEND _sc_occt_data TKSTEPBase TKSTEPAttr TKSTEP209 TKSTEP TKXDESTEP TKIGES TKXDEIGES TKSTL)
-endif()
+set(_sc_occt_data       TKCDF TKLCAF TKCAF TKXSBase TKXCAF TKBinL TKBin TKBinXCAF TKRWMesh
+                        TKDE TKDESTEP TKDEIGES TKDESTL TKDEOBJ TKDEGLTF)
 
 foreach(_group foundation visual data)
   foreach(_tk IN LISTS _sc_occt_${_group})

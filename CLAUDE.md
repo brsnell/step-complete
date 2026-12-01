@@ -15,7 +15,7 @@ Check those before assuming a feature is in scope.
 ## Commands
 
 ```bash
-cmake --preset dev                 # configure (system Qt + OCCT, Debug, warnings as errors)
+cmake --preset dev                 # configure (Ubuntu's Qt, OCCT 8 in /usr/local, Debug, -Werror)
 cmake --build --preset dev         # build
 ctest --preset dev                 # all tests (render tests need a display, see Testing)
 ./build/dev/src/app/StepComplete   # run
@@ -28,6 +28,13 @@ gstack's `/build-check` (formerly `/verify`) runs the build plus the full ctest 
 (declared by the hidden `gstack:verify:` comment above, the key it still reads). In a headless
 container set `LIBGL_ALWAYS_SOFTWARE=1`.
 Release builds use the `vcpkg` presets (OCCT 8, Qt 6.8); see `README.md`.
+
+The code needs OCCT 8.0 or newer (7.6 support was dropped after v1.8.0). The `dev` preset finds
+the OCCT that the README's quick start installs under `/usr/local`: OCCT 8.0.1, prebuilt for
+Ubuntu 24.04 by the `Dev OCCT` workflow (`.github/workflows/dev-occt.yml`) and attached to the
+`deps-occt-<version>` prerelease. Claude Code cloud sessions get it from the environment's setup
+script. When `vcpkg.json`'s OCCT override changes, run that workflow for the new version, then
+update the download line in the README, in `ci.yml`'s Naming job and in the setup script.
 
 ## Architecture
 

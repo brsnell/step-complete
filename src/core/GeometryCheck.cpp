@@ -1,5 +1,7 @@
 #include "core/GeometryCheck.h"
 
+#include "core/OccCompat.h"
+
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepCheck_Result.hxx>
@@ -9,7 +11,6 @@
 #include <Standard_Failure.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
-#include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
@@ -80,7 +81,7 @@ void invalidGeometry(const TopoDS_Shape& shape, Collector& out) {
   // Each sub-shape once, from vertices up, so the most specific shape is listed first.
   for (const TopAbs_ShapeEnum type :
        {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_WIRE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID}) {
-    TopTools_IndexedMapOfShape subShapes;
+    occ::IndexedShapeMap subShapes;
     TopExp::MapShapes(shape, type, subShapes);
     for (int i = 1; i <= subShapes.Extent(); ++i) {
       const TopoDS_Shape& sub = subShapes(i);
@@ -121,7 +122,7 @@ void openShells(const TopoDS_Shape& shape, Collector& out) {
 }
 
 void tinyEdges(const TopoDS_Shape& shape, Collector& out) {
-  TopTools_IndexedMapOfShape edges;
+  occ::IndexedShapeMap edges;
   TopExp::MapShapes(shape, TopAbs_EDGE, edges);
   for (int i = 1; i <= edges.Extent(); ++i) {
     const TopoDS_Edge& edge = TopoDS::Edge(edges(i));

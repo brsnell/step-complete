@@ -12,9 +12,9 @@
 #include <GeomConvert.hxx>
 #include <Geom_BSplineSurface.hxx>
 #include <Geom_BezierSurface.hxx>
+#include <NCollection_Array2.hxx>
 #include <Quantity_Color.hxx>
 #include <STEPControl_Writer.hxx>
-#include <TColgp_Array2OfPnt.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
@@ -104,7 +104,7 @@ bool relabelLengthUnitAsInch(const std::string& path) {
 // first control point at a DIRECTION entity, as some exporters do (seen from
 // ST-DEVELOPER v20). OCCT reads such a point as null and its reader crashes on it.
 bool writeStepWithBrokenSplineSurface(const std::string& path) {
-  TColgp_Array2OfPnt poles(1, 2, 1, 2);
+  NCollection_Array2<gp_Pnt> poles(1, 2, 1, 2);
   poles(1, 1) = gp_Pnt(0, 0, 50);
   poles(1, 2) = gp_Pnt(0, 40, 50);
   poles(2, 1) = gp_Pnt(40, 0, 55);
@@ -501,9 +501,9 @@ TEST(AssemblyIndex, FileMaterialComesThroughStep) {
       const std::optional<core::Material> material = back.fileMaterial(node.id);
       if (node.name == "Base plate") {
         ASSERT_TRUE(material) << unit;
-        // OCCT 7.6 writes no user attributes and reads the name back. OCCT 8 writes the plate's
-        // attributes too, and its reader can then report an attribute's name ("Part number") as
-        // the material's: fileMaterial drops such a name rather than show a wrong one.
+        // OCCT writes the plate's attributes too, and its reader can then report an attribute's
+        // name ("Part number") as the material's: fileMaterial drops such a name rather than show
+        // a wrong one.
         EXPECT_TRUE(material->name == "Aluminium 6061" || material->name.empty()) << material->name;
         for (const auto& [key, value] : back.attributes(node.id)) {
           EXPECT_NE(material->name, key);

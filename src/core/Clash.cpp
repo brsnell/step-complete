@@ -1,5 +1,7 @@
 #include "core/Clash.h"
 
+#include "core/OccCompat.h"
+
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -11,7 +13,6 @@
 #include <OSD_Parallel.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
-#include <TopTools_ListOfShape.hxx>
 #include <TopoDS_Compound.hxx>
 
 #include <algorithm>
@@ -116,9 +117,9 @@ std::optional<Clash> checkPair(const TopoDS_Shape& a, const TopoDS_Shape& b, con
     if (hasSolid(a) && hasSolid(b)) {
       // Non-destructive: the inputs share their geometry with the 3D view and other instances.
       BRepAlgoAPI_Common common;
-      TopTools_ListOfShape arguments;
+      occ::ShapeList arguments;
       arguments.Append(a);
-      TopTools_ListOfShape tools;
+      occ::ShapeList tools;
       tools.Append(b);
       common.SetArguments(arguments);
       common.SetTools(tools);

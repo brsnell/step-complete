@@ -28,13 +28,18 @@ Built with C++17, [Open CASCADE Technology](https://github.com/Open-Cascade-SAS/
 
 ## Building
 
-### Linux, quick start with distro packages (Ubuntu 24.04)
-Uses OCCT 7.6 and Qt 6.4 from Ubuntu. Releases use OCCT 8.0 and Qt 6.8 LTS, and the code
-supports both.
+### Linux, quick start (Ubuntu 24.04)
+Uses Qt 6.4 from Ubuntu and OCCT 8.0.1, the version the releases use, prebuilt for Ubuntu 24.04
+x86_64 by the `Dev OCCT` workflow and installed under `/usr/local`. (Ubuntu's own OCCT is 7.6,
+which is too old: the code needs OCCT 8. On other systems, use the vcpkg presets below.)
 
 ```bash
-sudo apt install build-essential cmake ninja-build qt6-base-dev libgl-dev libgtest-dev libtbb-dev \
-  libocct-data-exchange-dev libocct-visualization-dev libocct-ocaf-dev libfontconfig-dev
+sudo apt install build-essential cmake ninja-build qt6-base-dev libgl-dev libgtest-dev libfontconfig-dev
+```
+
+```bash
+curl -fLO https://github.com/brsnell/step-complete/releases/download/deps-occt-8.0.1/occt-8.0.1-ubuntu-24.04-x86_64.tar.gz
+sudo tar -C / -xzf occt-8.0.1-ubuntu-24.04-x86_64.tar.gz && sudo ldconfig
 ```
 
 ```bash

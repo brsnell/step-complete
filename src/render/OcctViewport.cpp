@@ -27,7 +27,6 @@
 #include <Precision.hxx>
 #include <Prs3d_DatumAspect.hxx>
 #include <Standard_Failure.hxx>
-#include <Standard_Version.hxx>
 #include <V3d_AmbientLight.hxx>
 #include <V3d_DirectionalLight.hxx>
 #include <V3d_ImageDumpOptions.hxx>
@@ -39,6 +38,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <type_traits>
 
 namespace sc::render {
@@ -309,8 +309,8 @@ void OcctViewport::initializeGL() {
     _view->SetWindow(window, glCtx->RenderingContext());
   } catch (const Standard_Failure& ex) {
     // e.g. OpenGl_Window's wglShareLists refused by the driver: report it, do not abort.
-    failGl(
-        tr("OCCT could not attach to the OpenGL window: %1").arg(QString::fromUtf8(ex.GetMessageString())));
+    failGl(tr("OCCT could not attach to the OpenGL window: %1")
+               .arg(QString::fromStdString(occ::errorMessage(ex))));
     return;
   }
 
@@ -801,9 +801,7 @@ QImage OcctViewport::dumpView(int width, int height) {
   options.Height = height;
   options.BufferType = Graphic3d_BT_RGBA;
   options.ToAdjustAspect = true; // match the camera aspect to the image, restored afterwards
-#if OCC_VERSION_HEX >= 0x070700
   options.TargetZLayerId = Graphic3d_ZLayerId_Topmost; // include the view cube (OSD layers)
-#endif
   if (!_view->ToPixMap(pixmap, options) || pixmap.IsEmpty() || pixmap.Width() != static_cast<size_t>(width) ||
       pixmap.Height() != static_cast<size_t>(height)) {
     return {};
@@ -815,7 +813,7 @@ QImage OcctViewport::dumpView(int width, int height) {
   }
   QImage image(width, height, QImage::Format_ARGB32);
   for (int y = 0; y < height; ++y) {
-    const Standard_Byte* src =
+    const uint8_t* src =
         pixmap.Data() + static_cast<size_t>(pixmap.IsTopDown() ? y : height - 1 - y) * pixmap.SizeRowBytes();
     QRgb* dst = reinterpret_cast<QRgb*>(image.scanLine(y));
     for (int x = 0; x < width; ++x, src += 4) {

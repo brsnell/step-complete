@@ -29,7 +29,6 @@
 #include <STEPCAFControl_Reader.hxx>
 #include <STEPControl_Reader.hxx>
 #include <Standard_Failure.hxx>
-#include <Standard_Version.hxx>
 #include <StdPrs_ToolTriangulatedShape.hxx>
 #include <StepBasic_ConversionBasedUnit.hxx>
 #include <StepBasic_MeasureWithUnit.hxx>
@@ -656,8 +655,8 @@ ImportResult importModel(const std::string& utf8Path, const ImportOptions& optio
     document->setSourcePath(utf8Path);
 
     OccHandle<ProgressBridge> bridge = new ProgressBridge(progress, cancel);
-    // Gzip / zip containers (.stpz, .stp.gz) are inflated to a temporary file first: OCCT 7.6 has
-    // no stream reader. Detection is by content, so misnamed files work.
+    // Gzip / zip containers (.stpz, .stp.gz) are inflated to a temporary file first, which the
+    // reader then opens like any other. Detection is by content, so misnamed files work.
     const Compression compression = detectCompression(utf8Path);
     constexpr double DecompressShare = 10.0;
     Message_ProgressScope root(bridge->Start(), "Import",
@@ -715,9 +714,7 @@ ImportResult importModel(const std::string& utf8Path, const ImportOptions& optio
       reader.SetMatMode(true);
       reader.SetGDTMode(options.readPmi);
       reader.SetViewMode(options.readPmi);
-#if OCC_VERSION_HEX >= 0x070700
       reader.SetMetaMode(true);
-#endif
 
       // OCCT handles UTF-8 paths on all platforms (wide-char APIs on Windows).
       const IFSelect_ReturnStatus status = reader.ReadFile(readPath.c_str());

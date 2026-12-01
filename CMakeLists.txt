@@ -41,7 +41,7 @@ include(CompilerSettings)
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGLWidgets)
 qt_standard_project_setup()
 
-# OCCT: 8.0.x is what we ship. 7.6 is accepted for distro builds.
+# OCCT 8.0 or newer (cmake/OcctToolkits.cmake checks the version); 8.0.1 is what we ship.
 find_package(OpenCASCADE CONFIG REQUIRED)
 include(OcctToolkits)
 
