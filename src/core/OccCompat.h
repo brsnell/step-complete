@@ -13,8 +13,13 @@
 #include <TCollection_AsciiString.hxx>
 #include <TCollection_ExtendedString.hxx>
 #include <TDF_Label.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <TopoDS_Shape.hxx>
 
 #include <string>
+
+#include <NCollection_IndexedMap.hxx>
+#include <NCollection_List.hxx>
 
 #if OCC_VERSION_HEX >= 0x080000
 #include <NCollection_HSequence.hxx>
@@ -51,6 +56,11 @@ using HExtendedStringSequence = TColStd_HSequenceOfExtendedString;
 using StringStringMap = TColStd_IndexedDataMapOfStringString;
 using AsciiStringMap = TColStd_MapOfAsciiString;
 #endif
+
+// The same types as TopTools_ListOfShape and TopTools_IndexedMapOfShape on OCCT 7.6 and 8 (the
+// typedefs, deprecated in 8, name these templates), so no version switch is needed.
+using ShapeList = NCollection_List<TopoDS_Shape>;
+using IndexedShapeMap = NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>;
 
 // Message of an OCCT exception (GetMessageString() is deprecated in OCCT 8).
 inline std::string errorMessage(const Standard_Failure& failure) {

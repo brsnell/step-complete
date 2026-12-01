@@ -592,7 +592,7 @@ namespace {
 
 bool sameTransformation(const gp_Trsf& a, const gp_Trsf& b) {
   constexpr double Tolerance = 1e-6;
-  if (a.TranslationPart().IsEqual(b.TranslationPart(), Tolerance) == Standard_False) {
+  if (!a.TranslationPart().IsEqual(b.TranslationPart(), Tolerance)) {
     return false;
   }
   for (int row = 1; row <= 3; ++row) {

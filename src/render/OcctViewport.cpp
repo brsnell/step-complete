@@ -39,6 +39,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <type_traits>
 
 namespace sc::render {
@@ -309,8 +310,8 @@ void OcctViewport::initializeGL() {
     _view->SetWindow(window, glCtx->RenderingContext());
   } catch (const Standard_Failure& ex) {
     // e.g. OpenGl_Window's wglShareLists refused by the driver: report it, do not abort.
-    failGl(
-        tr("OCCT could not attach to the OpenGL window: %1").arg(QString::fromUtf8(ex.GetMessageString())));
+    failGl(tr("OCCT could not attach to the OpenGL window: %1")
+               .arg(QString::fromStdString(occ::errorMessage(ex))));
     return;
   }
 
@@ -815,7 +816,7 @@ QImage OcctViewport::dumpView(int width, int height) {
   }
   QImage image(width, height, QImage::Format_ARGB32);
   for (int y = 0; y < height; ++y) {
-    const Standard_Byte* src =
+    const uint8_t* src =
         pixmap.Data() + static_cast<size_t>(pixmap.IsTopDown() ? y : height - 1 - y) * pixmap.SizeRowBytes();
     QRgb* dst = reinterpret_cast<QRgb*>(image.scanLine(y));
     for (int x = 0; x < width; ++x, src += 4) {
