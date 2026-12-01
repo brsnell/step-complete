@@ -1,6 +1,6 @@
 # Side-by-side views
 
-Status: APPROVED (2026-12-01); built in Phases 1 to 4 for v1.8 (M13), not released yet
+Status: APPROVED (2026-12-01); built in Phases 1 to 4, shipped in v1.8.0
 
 ## What
 

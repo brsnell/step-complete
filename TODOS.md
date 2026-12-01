@@ -2,7 +2,7 @@
 
 State as of 2026-11-16. M0–M4 are done and M5 (ship v1.0) is mostly done; see [docs/PLAN.md](docs/PLAN.md) §7. Packaging, the release workflow, file associations, the open-file cache and the user guide are on `main`. The Windows packages passed a hands-on test on real hardware (2026-11-16). v1.0.0 ships for Windows and Linux only; the release workflow builds the macOS DMGs but does not publish them until the hands-on macOS check below passes.
 
-Update 2026-11-26: v1.1 (M6), v1.2 (M7), v1.3 (M8, markup), v1.4 (M9, exploded view and crash reports) v1.5 (M10, part colors) v1.6 (M11, measuring with section views) and v1.7 (M12, several files in tabs) shipped (the v1.2 milestone was drafted as "v2"; it shipped as 1.2 because it only adds to the viewer). See [docs/PLAN.md](docs/PLAN.md) §7a. Every open item under Release and Viewport is blocked on hardware or a cost decision. Each item gets a design in `docs/designs/` before work starts.
+Update 2026-11-26: v1.1 (M6), v1.2 (M7), v1.3 (M8, markup), v1.4 (M9, exploded view and crash reports) v1.5 (M10, part colors) v1.6 (M11, measuring with section views), v1.7 (M12, several files in tabs) and v1.8 (M13, side-by-side views) shipped (the v1.2 milestone was drafted as "v2"; it shipped as 1.2 because it only adds to the viewer). See [docs/PLAN.md](docs/PLAN.md) §7a. Every open item under Release and Viewport is blocked on hardware or a cost decision. Each item gets a design in `docs/designs/` before work starts.
 
 ## Release
 
@@ -111,6 +111,13 @@ each tab now has its own driver (confirmed on that machine, 2026-12-01). Still t
 large models on Windows with a real GPU (memory per tab, switching), and Show in Explorer and
 Show in Finder.
 
+## v1.8 (M13)
+
+Shipped as v1.8.0 on 2026-12-01 with two files side by side and linked cameras
+([design](docs/designs/side-by-side-views.md)), see `CHANGELOG.md`. Still to check by hand: moving a
+view between panes on Windows and macOS (CI runs the render tests on Linux only), and two views
+redrawing on the reference machine (with the performance check under Release).
+
 ## Crash reporting follow-ups
 
 ### Debug info for the Linux and macOS packages
@@ -137,7 +144,7 @@ what the tabs work must keep possible for each.
 
 **Why:** Comparing two revisions or mating parts by eye without switching tabs.
 
-**Update 2026-12-01:** built for v1.8 (M13, [design](docs/designs/side-by-side-views.md)): two files in two panes, cameras linked on orientation and zoom. Still to do: two views of one file (below), and by hand, moving a view between panes on Windows and macOS (CI runs the render tests on Linux only) and two views redrawing on the reference machine (with the performance check under Release).
+**Update 2026-12-01:** shipped in v1.8.0 (M13, [design](docs/designs/side-by-side-views.md)): two files in two panes, cameras linked on orientation and zoom. Still to do: two views of one file (below), and the hands-on checks listed under v1.8 (M13) above.
 
 **Effort:** M
 **Priority:** P2

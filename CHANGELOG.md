@@ -5,6 +5,11 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-01
+
+Windows installer and portable zip, Linux AppImage, and the Windows debug symbols. The macOS DMGs
+are still built but held back until they pass a hands-on test on a real Mac (see `TODOS.md`).
+
 ### Added
 - Two open files side by side: View > Split Right (`Ctrl+\`) or Split Down shows a second pane
   with its own tabs; Move to Other Pane (`Ctrl+Alt+\`, also on a tab's menu) moves a file across,

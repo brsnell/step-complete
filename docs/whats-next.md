@@ -9,7 +9,8 @@ fences off what is deferred; do not keep a second ordered list here that can dri
   [exploded view](designs/exploded-view.md)) and v1.5.0 (M10,
   [part colors](designs/part-color-overrides.md)) on 2026-11-26, and v1.6.0 (M11,
   [measurements that follow section views](designs/section-aware-measurement.md)) and v1.7.0 (M12,
-  [several files in tabs](designs/multiple-files.md)) on 2026-11-30).
+  [several files in tabs](designs/multiple-files.md)) on 2026-11-30, and v1.8.0 (M13,
+  [side-by-side views](designs/side-by-side-views.md)) on 2026-12-01).
 - **Approved designs:** [`docs/designs/`](designs/).
 - **Dated plans:** [`docs/superpowers/plans/`](superpowers/plans/).
 - **Deferred:** the `## Deferred` section of `TODOS.md` (bundled Mesa on Windows,
