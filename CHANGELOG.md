@@ -10,6 +10,9 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
   with its own tabs; Move to Other Pane (`Ctrl+Alt+\`, also on a tab's menu) moves a file across,
   and Other Pane (`F6`) or a click in a view makes that side current. The docks and menus follow
   the current side. Unsplit (`Ctrl+\` again), or closing a side's last file, goes back to one.
+- View > Link Cameras (`Ctrl+Shift+L`): while split, both sides turn, pan and zoom together, so two
+  revisions of a part overlap exactly. A file brought into view on either side takes the linked
+  camera.
 
 ### Fixed
 - Fit All could zoom the model too far in or out when the 3D view had been resized since it

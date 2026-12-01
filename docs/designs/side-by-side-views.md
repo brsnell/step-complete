@@ -166,9 +166,25 @@ press on a pane's tab bar or hint make that pane active. A drop opens into the p
 the area is not split. Tests: `splitMovesTheCurrentFileAcrossAndTheDocksFollowTheActivePane`,
 `splitWithOneFileMoveAndUnsplit`; the tab menu test counts the new item.
 
-### Phase 3: Link Cameras
+### Phase 3: Link Cameras (done 2026-12-01)
 
-`OcctViewport::cameraChanged`, `CameraLink`, the View menu item, and the rules of decision 6.
+- `OcctViewport::cameraChanged` is emitted at the end of `paintGL` when the camera differs
+  (`CameraState::approximatelyEquals`, a billionth of the view's size) from the one last
+  reported; the first frame only records it. `OcctViewport::followCamera` sets a linked camera
+  and records it as reported, so it does not echo back, and skips small parts until 250 ms after
+  the last move (the culling the view's own orbiting uses). `setCameraState` stays reported, so a
+  restored saved view reaches the other view; it also cancels a fit still waiting for the first
+  frame.
+- `CameraLink` (`src/app/CameraLink.{h,cpp}`) links two views; `link(leader, follower)` copies
+  the leader's camera first. `MainWindow::updateCameraLink`, called whenever a pane's shown file
+  may change (activating, closing, moving, unsplitting), links the two shown views while
+  View > Lin&k Cameras (`Ctrl+Shift+L`, enabled while split) is on: the newly shown view follows,
+  or, when the link is turned on, the view that is not active. A file opened beside a linked
+  view takes its camera after its first fit (`CameraLink::resync`). Unsplit turns it off.
+- Tests: `cameraChangedReportsMovesButNotFollowedCameras` (`render.viewport_smoke`) and
+  `linkedCamerasFollowEachOther` (`app.main_window`; `CameraLink` lives in `sc::app`, which the
+  render tests do not link). Not measured yet: two views redrawing on the reference machine
+  (Risks).
 
 ### Phase 4: docs
 

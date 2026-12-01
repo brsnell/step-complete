@@ -382,6 +382,24 @@ void OcctViewport::paintGL() {
   _view->InvalidateImmediate();
   FlushViewEvents(_context, _view, true);
   updateOverlayPosition(); // the camera may have moved
+
+  const CameraState camera = cameraState();
+  const bool changed = _reportedCamera && !_reportedCamera->approximatelyEquals(camera);
+  _reportedCamera = camera;
+  if (changed) {
+    Q_EMIT cameraChanged();
+  }
+}
+
+bool CameraState::approximatelyEquals(const CameraState& other) const {
+  const double size =
+      std::max({1e-9, eye.Distance(center), other.eye.Distance(other.center), scale, other.scale});
+  const double tolerance = size * 1e-9;
+  constexpr double AngleTolerance = 1e-9;
+  return perspective == other.perspective && eye.Distance(other.eye) <= tolerance &&
+         center.Distance(other.center) <= tolerance && up.Angle(other.up) <= AngleTolerance &&
+         std::abs(scale - other.scale) <= tolerance &&
+         std::abs(fieldOfView - other.fieldOfView) <= AngleTolerance;
 }
 
 OverlayWidget::OverlayWidget(QWidget* parent) : QWidget(parent) {
@@ -682,7 +700,15 @@ void OcctViewport::setCameraState(const CameraState& state) {
     camera->SetScale(state.scale);
   }
   _view->AutoZFit();
+  _fitAllPending = false; // a camera asked for replaces a fit still waiting for the first frame
   invalidateScene();
+}
+
+void OcctViewport::followCamera(const CameraState& state) {
+  setCameraState(state);
+  _reportedCamera = cameraState();
+  setNavigating(true);
+  _navigationEnd.start(); // full detail again once the other view stops moving
 }
 
 void OcctViewport::setMsaaSamples(int samples) {

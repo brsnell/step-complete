@@ -52,6 +52,7 @@ namespace sc::app {
 
 class AssemblyFilterProxy;
 class AssemblyTreeModel;
+class CameraLink;
 class ImportJob;
 class MarkupPanel;
 class MeasurementsPanel;
@@ -101,6 +102,9 @@ public:
   // Move to Other Pane: splits first when needed; the moved file becomes current.
   void moveToOtherPane(ModelTab* tab);
   void showOtherPane(); // View > Other Pane (F6)
+  // View > Link Cameras: while split, the two shown views turn, pan and zoom together.
+  void setCamerasLinked(bool linked);
+  bool areCamerasLinked() const;
 
   // Exports the visible (or selected) parts in the background, with a progress dialog: what
   // File > Export Geometry does once its dialogs are answered. 'path' is the file, or the folder
@@ -208,6 +212,9 @@ private:
   void setActivePane(TabPane* pane); // and its accent
   void moveTab(ModelTab* tab, TabPane* to);
   void updateCentralPage(); // the empty page, or the panes
+  // Links the two shown views while Link Cameras is on; a view newly shown takes the camera of
+  // the view it is linked to.
+  void updateCameraLink();
   ModelTab* tabForPath(const QString& path) const;
   // A tab for a new model: connected, with the window's preferences, units and style.
   ModelTab* createTab();
@@ -440,6 +447,8 @@ private:
   QAction* _unsplitAction = nullptr;
   QAction* _moveToOtherPaneAction = nullptr;
   QAction* _otherPaneAction = nullptr;
+  QAction* _linkCamerasAction = nullptr;
+  CameraLink* _cameraLink = nullptr;
   QStackedWidget* _pages = nullptr; // the empty page or the panes
   QStringList _openQueue;           // files waiting for the import in progress
   QAction* _closeAllAction = nullptr;

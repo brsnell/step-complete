@@ -3,6 +3,7 @@
 #include "app/AboutDialog.h"
 #include "app/AssemblyFilterProxy.h"
 #include "app/AssemblyTreeModel.h"
+#include "app/CameraLink.h"
 #include "app/ClashDialog.h"
 #include "app/ClashJob.h"
 #include "app/ClashPanel.h"
@@ -155,6 +156,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   _paneA = createPane(QStringLiteral("modelTabs"));
   _paneA->setObjectName(QStringLiteral("paneA"));
   _activePane = _paneA;
+  _cameraLink = new CameraLink(this);
   _pages = new QStackedWidget(this);
   _pages->addWidget(_emptyTab);
   _pages->addWidget(_panes);
@@ -427,6 +429,46 @@ void MainWindow::showOtherPane() {
   activatePane(otherPane(_activePane));
 }
 
+void MainWindow::setCamerasLinked(bool linked) {
+  if (_linkCamerasAction->isChecked() != linked) {
+    _linkCamerasAction->setChecked(linked); // updates the link
+  }
+}
+
+bool MainWindow::areCamerasLinked() const {
+  return _cameraLink->isLinked();
+}
+
+void MainWindow::updateCameraLink() {
+  const auto shownView = [this](TabPane* pane) -> render::OcctViewport* {
+    ModelTab* tab = pane != nullptr ? pane->currentTab() : nullptr;
+    return tab != nullptr ? tab->viewport() : nullptr;
+  };
+  render::OcctViewport* viewA = shownView(_paneA);
+  render::OcctViewport* viewB = shownView(_paneB);
+  if (_linkCamerasAction == nullptr || !_linkCamerasAction->isChecked() || viewA == nullptr ||
+      viewB == nullptr) {
+    _cameraLink->unlink();
+    return;
+  }
+  const bool keepsA = _cameraLink->contains(viewA);
+  const bool keepsB = _cameraLink->contains(viewB);
+  if (keepsA && keepsB) {
+    return;
+  }
+  // The view newly shown follows; when both are new (the link was just turned on), the view
+  // that is not active follows the active one.
+  render::OcctViewport* follower = nullptr;
+  if (keepsA) {
+    follower = viewB;
+  } else if (keepsB) {
+    follower = viewA;
+  } else {
+    follower = _activePane == _paneA ? viewB : viewA;
+  }
+  _cameraLink->link(follower == viewA ? viewB : viewA, follower);
+}
+
 void MainWindow::moveTab(ModelTab* tab, TabPane* to) {
   TabPane* from = paneOf(tab);
   if (from == nullptr || to == nullptr || from == to) {
@@ -458,6 +500,7 @@ void MainWindow::unsplit() {
   for (ModelTab* tab : order) {
     _paneA->addTab(tab, tab->path());
   }
+  setCamerasLinked(false); // nothing to link
   // Deleted later: this may run inside one of the pane's own signals (a tab closed on its bar).
   TabPane* removed = _paneB;
   _paneB = nullptr;
@@ -535,6 +578,7 @@ void MainWindow::activateTab(ModelTab* tab) {
     }
     pane->setCurrentTab(target);
   }
+  updateCameraLink();
   if (target == _tab) {
     return;
   }
@@ -757,6 +801,7 @@ void MainWindow::closeTab(ModelTab* tab) {
   if (isSplit() && pane->count() == 0) {
     unsplit(); // the other pane fills the area
   }
+  updateCameraLink(); // the pane may show another file now
   updateCentralPage();
   updateActions();
   core::releaseFreedMemory();
@@ -786,6 +831,7 @@ void MainWindow::closeOtherTabs(ModelTab* keep) {
       deleteTab(tab);
     }
   }
+  updateCameraLink();
   updateActions();
   core::releaseFreedMemory();
 }
@@ -802,6 +848,7 @@ void MainWindow::closeTabsToTheRightOf(ModelTab* tab) {
   while (pane->count() > index + 1) {
     deleteTab(pane->tabAt(pane->count() - 1));
   }
+  updateCameraLink();
   updateActions();
   core::releaseFreedMemory();
 }
@@ -1309,6 +1356,11 @@ void MainWindow::createActions() {
   _otherPaneAction = viewMenu->addAction(tr("Oth&er Pane"), this, &MainWindow::showOtherPane);
   _otherPaneAction->setShortcut(Qt::Key_F6);
   _otherPaneAction->setStatusTip(tr("Make the other side's file current"));
+  _linkCamerasAction = viewMenu->addAction(tr("Lin&k Cameras"));
+  _linkCamerasAction->setCheckable(true);
+  _linkCamerasAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
+  _linkCamerasAction->setStatusTip(tr("Turn, pan and zoom both sides together"));
+  connect(_linkCamerasAction, &QAction::toggled, this, &MainWindow::updateCameraLink);
 
   viewMenu->addSeparator();
   QMenu* panels = viewMenu->addMenu(tr("&Panels"));
@@ -2255,6 +2307,7 @@ void MainWindow::updateActions() {
     _unsplitAction->setShortcut(split ? splitKey : QKeySequence());
     _moveToOtherPaneAction->setEnabled(_tab != _emptyTab && (split || _activePane->count() > 1));
     _otherPaneAction->setEnabled(split);
+    _linkCamerasAction->setEnabled(split);
   }
   if (_compareAction != nullptr) {
     _compareAction->setEnabled(hasModel && !_tab->checks().comparisonJob);
@@ -2463,7 +2516,8 @@ void MainWindow::onImportFinished() {
     addRecentFile(job->path());
     loadModelData(job->path());
     setCrashContext(CrashContext::Model, crashModelContext(_tab));
-    _tab->viewport()->fitAll(); // once the new tab's view has a size, if it has none yet
+    _tab->viewport()->fitAll();            // once the new tab's view has a size, if it has none yet
+    _cameraLink->resync(_tab->viewport()); // opened beside a linked view: it takes that camera
     _tab->viewport()->invalidateScene();
 
     QString summary = tr("Loaded %1: %2 part instances, %3 unique parts in %4 s.")

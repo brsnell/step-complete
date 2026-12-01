@@ -1161,6 +1161,74 @@ private Q_SLOTS:
     QVERIFY(splitRight->isEnabled());
   }
 
+  // Link Cameras: while split, the two shown views share one camera; a file newly shown in a
+  // pane takes the camera of the view it is linked to; Unsplit turns it off.
+  void linkedCamerasFollowEachOther() {
+    QAction* splitRight = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("Split Ri&ght"));
+    QAction* unsplit = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("&Unsplit"));
+    QAction* link = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("Lin&k Cameras"));
+    QVERIFY(splitRight && unsplit && link);
+    QCOMPARE(link->shortcut(), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
+    QVERIFY(!link->isEnabled());
+
+    openFixture();
+    sc::app::ModelTab* fixture = _window->currentTab();
+    openModel(_samePlacePath);
+    sc::app::ModelTab* other = _window->currentTab();
+    splitRight->trigger();
+    QVERIFY(link->isEnabled());
+    QTRY_VERIFY(fixture->viewport()->isGlReady() && other->viewport()->isGlReady());
+    fixture->viewport()->setStandardView(V3d_Xpos);
+    QTest::qWait(100);
+    const auto sameCamera = [](sc::app::ModelTab* a, sc::app::ModelTab* b) {
+      return a->viewport()->cameraState().approximatelyEquals(b->viewport()->cameraState());
+    };
+    QVERIFY(!sameCamera(fixture, other));
+
+    // Linking: the view that is not active (the fixture's, on the left) takes the active one's camera.
+    link->trigger();
+    QVERIFY(_window->areCamerasLinked());
+    QVERIFY(sameCamera(fixture, other));
+    const sc::render::CameraState linked = other->viewport()->cameraState();
+
+    // A move in either view moves the other: a standard view on the right, a fit on the left.
+    other->viewport()->setStandardView(V3d_Zpos);
+    QTRY_VERIFY(sameCamera(fixture, other));
+    QVERIFY(!fixture->viewport()->cameraState().approximatelyEquals(linked));
+    sc::render::CameraState zoomed = fixture->viewport()->cameraState();
+    zoomed.scale /= 3.0;
+    fixture->viewport()->setCameraState(zoomed); // as a saved view does
+    QTRY_VERIFY(other->viewport()->cameraState().approximatelyEquals(zoomed));
+
+    // A file opened on the right takes the left view's camera instead of its own fit.
+    openModel(_stlPath);
+    sc::app::ModelTab* third = _window->currentTab();
+    QVERIFY(third != other);
+    QTRY_VERIFY(third->viewport()->isGlReady());
+    QTest::qWait(100);
+    QVERIFY(sameCamera(third, fixture));
+    QVERIFY(_window->areCamerasLinked());
+    third->viewport()->setStandardView(V3d_Ypos);
+    QTRY_VERIFY(sameCamera(fixture, third));
+    QVERIFY(!sameCamera(fixture, other)); // hidden behind its tab: no longer linked
+
+    // Unlinked, each view keeps its own camera.
+    link->trigger();
+    QVERIFY(!_window->areCamerasLinked());
+    const sc::render::CameraState left = fixture->viewport()->cameraState();
+    third->viewport()->setStandardView(V3d_Zneg);
+    QTest::qWait(100);
+    QVERIFY(fixture->viewport()->cameraState().approximatelyEquals(left));
+
+    // Unsplit turns it off.
+    link->trigger();
+    QVERIFY(_window->areCamerasLinked());
+    unsplit->trigger();
+    QVERIFY(!link->isChecked());
+    QVERIFY(!link->isEnabled());
+    QVERIFY(!_window->areCamerasLinked());
+  }
+
   // Splitting with one file opens an empty pane for the next file; moving and unsplitting keep
   // every file, and closing everything leaves one pane.
   void splitWithOneFileMoveAndUnsplit() {

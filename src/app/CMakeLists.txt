@@ -6,6 +6,8 @@ add_library(sc_app STATIC
   ModelTab.cpp
   TabPane.h
   TabPane.cpp
+  CameraLink.h
+  CameraLink.cpp
   ImportJob.h
   ImportJob.cpp
   AssemblyTreeModel.h
