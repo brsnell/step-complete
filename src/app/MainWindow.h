@@ -36,6 +36,7 @@ class QSplitter;
 class QStackedWidget;
 class QTimer;
 class QTreeView;
+class QUndoGroup;
 
 namespace sc::render {
 class MeasureTool;
@@ -191,6 +192,18 @@ public:
   bool exportMarkupTo(const QString& path);
   int importMarkupFrom(const QString& path, QString* error = nullptr);
 
+  // --- Assembly editing (docs/designs/assembly-editor.md) -----------------------------
+  // File > New Assembly: an untitled assembly in a new tab of the active pane, made current.
+  ModelTab* newAssembly();
+  // Add to Assembly: copies the current tab's selected nodes into 'target' (an assembly tab);
+  // null makes a new assembly first. Returns the assembly they went into, or null.
+  ModelTab* addSelectionToAssembly(ModelTab* target);
+  // File > Edit as New Assembly: copies the whole current model into a new assembly.
+  ModelTab* editAsNewAssembly();
+  void duplicateSelected();
+  void deleteSelected();
+  std::vector<ModelTab*> assemblyTabs() const;
+
 protected:
   void dragEnterEvent(QDragEnterEvent* event) override;
   void dropEvent(QDropEvent* event) override;
@@ -273,6 +286,17 @@ private:
   void setNodeVisible(core::NodeId node, bool visible);
   void afterVisibilityChange();
   void showContextMenu(QWidget* source, const QPoint& pos);
+  void fillAddToAssemblyMenu(QMenu* menu);
+  // Shows a new assembly tab's first snapshot (the docks follow it: it is current).
+  void showAssembly(ModelTab* tab);
+  // Shows the assembly's new snapshot after an edit, an undo or a redo, keeping what the view
+  // showed (hidden, transparent and selected parts, the tree's open rows) by id.
+  void applySnapshot(ModelTab* tab);
+  std::vector<std::string> pathIdsOf(const std::vector<core::NodeId>& nodes) const;
+  void selectPathIds(const std::vector<std::string>& ids);
+  QString nextAssemblyName() const;
+  void refreshTabTitle(ModelTab* tab);
+  void refreshWindowTitle();
   void updateActions();
   // The open model came from a mesh file (STL, OBJ, glTF): no exact geometry to measure.
   bool isMeshModel() const;
@@ -423,6 +447,14 @@ private:
   QActionGroup* _styleGroup = nullptr;
 
   QAction* _closeAction = nullptr;
+  QUndoGroup* _undoGroup = nullptr; // the current assembly tab's undo stack is the active one
+  QAction* _newAssemblyAction = nullptr;
+  QAction* _editAsAssemblyAction = nullptr;
+  QAction* _undoAction = nullptr;
+  QAction* _redoAction = nullptr;
+  QAction* _duplicateAction = nullptr;
+  QAction* _deleteAction = nullptr;
+  QMenu* _addToAssemblyMenu = nullptr;
   QAction* _hideAction = nullptr;
   QAction* _isolateAction = nullptr;
   QAction* _showAllAction = nullptr;

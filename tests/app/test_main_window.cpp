@@ -26,6 +26,7 @@
 #include "render/MarkupScene.h"
 #include "render/MeasureTool.h"
 #include "render/OcctViewport.h"
+#include "render/SceneManager.h"
 #include "render/SectionTool.h"
 #include "render/ThicknessScene.h"
 
@@ -1917,6 +1918,115 @@ private Q_SLOTS:
     QVERIFY2(panel->summary().startsWith(QStringLiteral("Could not open notes")) ||
                  panel->summary().contains(QStringLiteral("not a STEP or IGES")),
              qPrintable(panel->summary()));
+  }
+
+  // docs/designs/assembly-editor.md, Phase 2: an assembly built from an open model, with undo.
+  void assembliesAreBuiltFromOpenModelsWithUndo() {
+    auto* tabs = _window->findChild<QTabWidget*>(QStringLiteral("modelTabs"));
+    auto* tree = _window->findChild<QTreeView*>(QStringLiteral("assemblyTreeView"));
+    auto* undo = _window->findChild<QAction*>(QStringLiteral("undoAction"));
+    auto* redo = _window->findChild<QAction*>(QStringLiteral("redoAction"));
+    QAction* duplicate = menuAction(*_window, QStringLiteral("&Edit"), QStringLiteral("D&uplicate"));
+    QAction* remove = menuAction(*_window, QStringLiteral("&Edit"), QStringLiteral("&Delete"));
+    QAction* hide = menuAction(*_window, QStringLiteral("&View"), QStringLiteral("&Hide"));
+    QAction* editAsNew =
+        menuAction(*_window, QStringLiteral("&File"), QStringLiteral("Edit as New &Assembly"));
+    QAction* compare = menuAction(*_window, QStringLiteral("&File"), QStringLiteral("Compare &With..."));
+    QVERIFY(tabs && tree && undo && redo && duplicate && remove && hide && editAsNew && compare);
+    // Selects the rows under the root with these names.
+    const auto selectRows = [tree](const QStringList& names) {
+      QAbstractItemModel* model = tree->model();
+      const QModelIndex root = model->index(0, 0);
+      QItemSelection selection;
+      for (int row = 0; row < model->rowCount(root); ++row) {
+        const QModelIndex child = model->index(row, 0, root);
+        if (names.contains(child.data().toString())) {
+          selection.select(child, child);
+        }
+      }
+      tree->selectionModel()->select(selection,
+                                     QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+      return selection.indexes().size();
+    };
+    const auto parts = [this] { return _window->currentTab()->model()->partInstances().size(); };
+
+    openFixture();
+    sc::app::ModelTab* fixture = _window->currentTab();
+    QVERIFY(!undo->isEnabled());
+    QVERIFY(!duplicate->isEnabled());
+    QCOMPARE(selectRows({QStringLiteral("Base plate"), QStringLiteral("Pin pair")}), 3); // two pairs
+    QVERIFY(!duplicate->isEnabled()); // the file is not an assembly being edited
+
+    // Add to Assembly > New Assembly: an untitled, modified assembly holding the copies.
+    sc::app::ModelTab* assembly = _window->addSelectionToAssembly(nullptr);
+    QVERIFY(assembly != nullptr && assembly->isAssembly());
+    QCOMPARE(_window->currentTab(), assembly);
+    QCOMPARE(tabs->count(), 2);
+    QCOMPARE(tabs->tabText(1), QStringLiteral("Assembly 1*"));
+    QVERIFY(_window->isWindowModified());
+    QVERIFY(_window->windowTitle().startsWith(QStringLiteral("Assembly 1")));
+    QCOMPARE(parts(), size_t(5));
+    QCOMPARE(fixture->model()->partInstances().size(), size_t(5)); // the file is not changed
+    QVERIFY(undo->isEnabled());
+    QVERIFY(undo->text().contains(QStringLiteral("Add")));
+    QVERIFY(!compare->isEnabled());
+    QVERIFY(!editAsNew->isEnabled());
+    QCOMPARE(tree->selectionModel()->selectedRows().size(), 3); // the copies
+
+    // Duplicate the copies; then hide the plate: it stays hidden through the next edits.
+    QVERIFY(duplicate->isEnabled());
+    duplicate->trigger();
+    QCOMPARE(parts(), size_t(10));
+    QCOMPARE(tree->selectionModel()->selectedRows().size(), 3); // the new copies
+    QCOMPARE(selectRows({QStringLiteral("Base plate")}), 2);
+    hide->trigger();
+    const auto hiddenParts = [this] {
+      int hidden = 0;
+      for (const sc::core::NodeId part : _window->currentTab()->model()->partInstances()) {
+        hidden += _window->currentTab()->scene()->isVisible(part) ? 0 : 1;
+      }
+      return hidden;
+    };
+    QCOMPARE(hiddenParts(), 2);
+    QCOMPARE(selectRows({QStringLiteral("Pin pair")}), 4);
+    remove->trigger();
+    QCOMPARE(parts(), size_t(2));
+    QCOMPARE(hiddenParts(), 2);
+
+    // Undo: the pairs come back, the plates stay hidden; then redo, and undo to the start.
+    undo->trigger();
+    QCOMPARE(parts(), size_t(10));
+    QCOMPARE(hiddenParts(), 2);
+    redo->trigger();
+    QCOMPARE(parts(), size_t(2));
+    undo->trigger();
+    undo->trigger();
+    QCOMPARE(parts(), size_t(5));
+    undo->trigger();
+    QCOMPARE(parts(), size_t(0));
+    QVERIFY(!undo->isEnabled());
+    QCOMPARE(tabs->tabText(1), QStringLiteral("Assembly 1")); // back at the (empty) start
+    QVERIFY(!_window->isWindowModified());
+
+    // From the file's tab into the open assembly: the file's tab stays current.
+    tabs->setCurrentIndex(0);
+    QCOMPARE(_window->currentTab(), fixture);
+    QVERIFY(!undo->isEnabled()); // a file has no undo
+    QVERIFY(editAsNew->isEnabled());
+    QCOMPARE(selectRows({QStringLiteral("Base plate")}), 1);
+    QCOMPARE(_window->addSelectionToAssembly(assembly), assembly);
+    QCOMPARE(_window->currentTab(), fixture);
+    QCOMPARE(assembly->model()->partInstances().size(), size_t(1));
+    QCOMPARE(tabs->tabText(1), QStringLiteral("Assembly 1*"));
+
+    // Edit as New Assembly: the whole file, as the starting point (nothing to undo or save).
+    editAsNew->trigger();
+    sc::app::ModelTab* copy = _window->currentTab();
+    QVERIFY(copy != fixture && copy != assembly && copy->isAssembly());
+    QCOMPARE(tabs->tabText(2), QStringLiteral("Assembly 2"));
+    QCOMPARE(parts(), size_t(5));
+    QVERIFY(!undo->isEnabled());
+    QVERIFY(!copy->isModified());
   }
 
 private:

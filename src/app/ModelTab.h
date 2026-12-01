@@ -31,6 +31,11 @@
 #include <vector>
 
 class QTimer;
+class QUndoStack;
+
+namespace sc::core {
+class AssemblyEditor;
+} // namespace sc::core
 
 namespace sc::render {
 class ComparisonScene;
@@ -154,6 +159,22 @@ public:
   // A check of this model runs (for the crash report's activity line and the tab's label).
   bool isChecking() const;
 
+  // --- Assembly editing (docs/designs/assembly-editor.md) --------------------------------
+  // Makes this an assembly tab holding 'editor', titled 'untitledName' until it is saved. The
+  // caller shows the editor's snapshot.
+  void setEditor(std::unique_ptr<core::AssemblyEditor> editor, const QString& untitledName);
+  bool isAssembly() const { return _editor != nullptr; }
+  core::AssemblyEditor* editor() const { return _editor.get(); }
+  QUndoStack* undoStack() const { return _undoStack; } // null unless an assembly
+  // An assembly with changes not saved yet (the undo stack is not at its clean state).
+  bool isModified() const;
+  // Records the edit the editor just made as one undo step named 'text', then reports it.
+  void recordEdit(const QString& text);
+  // The tab's name: the file's, or an unsaved assembly's ("Assembly 2").
+  QString title() const;
+  // Marks the stored data's path after an assembly was saved to it ('modelPath').
+  void setSavedPath(const QString& modelPath);
+
   // --- PMI ----------------------------------------------------------------------------
   const std::shared_ptr<const core::PmiModel>& pmi() const { return _pmi; }
   void setPmi(std::shared_ptr<const core::PmiModel> pmi) { _pmi = std::move(pmi); }
@@ -212,6 +233,10 @@ Q_SIGNALS:
   // current first, so the press acts with the docks showing this file
   // (docs/designs/side-by-side-views.md, decision 3).
   void viewPressed();
+  // The assembly changed (an edit, an undo or a redo): the editor has a new snapshot to show.
+  void modelEdited();
+  // An assembly's modified state changed (its undo stack reached or left the saved state).
+  void modifiedChanged(bool modified);
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -241,6 +266,10 @@ private:
   std::map<std::string, core::Material> _materials;
   std::map<std::string, QColor> _partColors;
   core::Markup _markup;
+
+  std::unique_ptr<core::AssemblyEditor> _editor;
+  QUndoStack* _undoStack = nullptr;
+  QString _untitledName;
 
   std::vector<core::NodeId> _transparentParts;
   Highlight _highlight = Highlight::None;

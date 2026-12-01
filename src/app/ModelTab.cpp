@@ -7,6 +7,7 @@
 #include "app/GeometryCheckJob.h"
 #include "app/MarkupJson.h"
 #include "app/ThicknessJob.h"
+#include "core/AssemblyEditor.h"
 #include "render/ComparisonScene.h"
 #include "render/MarkupScene.h"
 #include "render/MeasureTool.h"
@@ -17,13 +18,47 @@
 #include "render/ThicknessScene.h"
 
 #include <QEvent>
+#include <QFileInfo>
 #include <QTimer>
+#include <QUndoCommand>
+#include <QUndoStack>
 #include <QVBoxLayout>
 
 #include <cmath>
 #include <utility>
 
 namespace sc::app {
+
+namespace {
+
+// One edit of an assembly: the editor's own undo history holds it (one OCAF transaction), so
+// the command only steps that history. It is pushed after the edit was made.
+class EditCommand : public QUndoCommand {
+public:
+  EditCommand(ModelTab* tab, const QString& text) : QUndoCommand(text), _tab(tab) {}
+
+  void undo() override {
+    if (_tab->editor()->undo()) {
+      Q_EMIT _tab->modelEdited();
+    }
+  }
+
+  void redo() override {
+    if (_pushed) {
+      _pushed = false; // QUndoStack::push redoes; the edit is already made
+      return;
+    }
+    if (_tab->editor()->redo()) {
+      Q_EMIT _tab->modelEdited();
+    }
+  }
+
+private:
+  ModelTab* _tab;
+  bool _pushed = true;
+};
+
+} // namespace
 
 ModelTab::ModelTab(QWidget* parent) : QWidget(parent) {
   _viewport = new render::OcctViewport(this);
@@ -77,6 +112,42 @@ void ModelTab::createMarkupScene() {
 
 bool ModelTab::isChecking() const {
   return _checks.geometryJob || _checks.clashJob || _checks.thicknessJob || _checks.comparisonJob;
+}
+
+void ModelTab::setEditor(std::unique_ptr<core::AssemblyEditor> editor, const QString& untitledName) {
+  _editor = std::move(editor);
+  _untitledName = untitledName;
+  if (_undoStack == nullptr) {
+    _undoStack = new QUndoStack(this);
+    _undoStack->setUndoLimit(core::AssemblyEditor::UndoLimit); // the editor keeps as many steps
+    connect(_undoStack, &QUndoStack::cleanChanged, this,
+            [this](bool clean) { Q_EMIT modifiedChanged(!clean); });
+  }
+}
+
+bool ModelTab::isModified() const {
+  return _undoStack != nullptr && !_undoStack->isClean();
+}
+
+void ModelTab::recordEdit(const QString& text) {
+  if (_undoStack != nullptr) {
+    _undoStack->push(new EditCommand(this, text));
+    Q_EMIT modelEdited();
+  }
+}
+
+QString ModelTab::title() const {
+  if (_path.isEmpty()) {
+    return _untitledName;
+  }
+  return QFileInfo(_path).fileName();
+}
+
+void ModelTab::setSavedPath(const QString& modelPath) {
+  _path = modelPath;
+  if (_undoStack != nullptr) {
+    _undoStack->setClean();
+  }
 }
 
 const std::shared_ptr<const core::AssemblyIndex>& ModelTab::model() const {

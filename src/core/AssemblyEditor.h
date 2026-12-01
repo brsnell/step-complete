@@ -79,6 +79,8 @@ public:
   bool canRedo() const;
   bool undo();
   bool redo();
+  // Forgets the undo history: what the assembly holds now is where it starts from.
+  void clearHistory();
 
   // Writes the current snapshot as STEP (see saveAssembly).
   SaveResult save(const std::string& utf8Path, LengthUnit unit, const ProgressCallback& progress = {}) const;

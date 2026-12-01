@@ -11,7 +11,6 @@
 #include <StdSelect_BRepOwner.hxx>
 #include <StdSelect_ViewerSelector3d.hxx>
 #include <TCollection_AsciiString.hxx>
-#include <TDF_Tool.hxx>
 #include <TopExp_Explorer.hxx>
 #include <XCAFPrs_AISObject.hxx>
 #include <XCAFPrs_Style.hxx>
@@ -119,10 +118,10 @@ void configureDrawer(const OccHandle<Prs3d_Drawer>& drawer, DisplayStyle style) 
   }
 }
 
-std::string prototypeKey(const core::AssemblyNode& node) {
-  TCollection_AsciiString entry;
-  TDF_Tool::Entry(node.prototypeLabel, entry);
-  std::string key = entry.ToCString();
+// The prototypeId, not the label entry: an assembly editor's snapshots copy the labels, and its
+// next snapshot must find the same presentations (for a file the two are the same).
+std::string prototypeKey(const core::AssemblyIndex& index, const core::AssemblyNode& node) {
+  std::string key = index.prototypeId(node.id);
   if (node.inheritedColor) {
     const Quantity_Color& rgb = node.inheritedColor->GetRGB();
     char buffer[64];
@@ -144,6 +143,12 @@ SceneManager::~SceneManager() {
 }
 
 void SceneManager::clear() {
+  removeParts();
+  _prototypes.clear();
+  _index.reset();
+}
+
+void SceneManager::removeParts() {
   clearIssue();
   for (const PartEntry& part : _parts) {
     if (!part.object.IsNull()) {
@@ -152,9 +157,7 @@ void SceneManager::clear() {
   }
   _parts.clear();
   _objectToPart.clear();
-  _prototypes.clear();
   _offsets.clear();
-  _index.reset();
 }
 
 gp_Trsf SceneManager::displayedPlacement(core::NodeId part) const {
@@ -221,6 +224,27 @@ void SceneManager::clearIssue() {
 void SceneManager::setModel(std::shared_ptr<const core::AssemblyIndex> index) {
   clear();
   _index = std::move(index);
+  buildParts();
+}
+
+void SceneManager::updateModel(std::shared_ptr<const core::AssemblyIndex> index) {
+  removeParts();
+  _index = std::move(index);
+  std::map<std::string, Prototype> previous;
+  previous.swap(_prototypes);
+  if (_index) {
+    // Keep what the new model still uses; the rest goes with its old snapshot.
+    for (const core::NodeId id : _index->partInstances()) {
+      const std::string key = prototypeKey(*_index, _index->node(id));
+      if (const auto it = previous.find(key); it != previous.end()) {
+        _prototypes.insert(*it);
+      }
+    }
+  }
+  buildParts();
+}
+
+void SceneManager::buildParts() {
   if (!_index) {
     return;
   }
@@ -241,15 +265,15 @@ void SceneManager::setModel(std::shared_ptr<const core::AssemblyIndex> index) {
 }
 
 OccHandle<XCAFPrs_AISObject> SceneManager::prototypeFor(const core::AssemblyNode& node) {
-  const std::string key = prototypeKey(node);
+  const std::string key = prototypeKey(*_index, node);
   auto it = _prototypes.find(key);
   if (it != _prototypes.end()) {
-    return it->second;
+    return it->second.presentation;
   }
   OccHandle<XCAFPrs_AISObject> prototype =
       new PartPresentation(node.prototypeLabel, node.inheritedColor.value_or(DefaultPartColor));
   applyStyleTo(prototype);
-  _prototypes.emplace(key, prototype);
+  _prototypes.emplace(key, Prototype{prototype, _index});
   return prototype;
 }
 
@@ -400,8 +424,8 @@ void SceneManager::setDisplayStyle(DisplayStyle style) {
   _style = style;
   applyHighlightMode();
   for (auto& [key, prototype] : _prototypes) {
-    applyStyleTo(prototype);
-    prototype->SetToUpdate(); // connected instances recompute from it
+    applyStyleTo(prototype.presentation);
+    prototype.presentation->SetToUpdate(); // connected instances recompute from it
   }
   for (const PartEntry& part : _parts) {
     if (part.object.IsNull()) {

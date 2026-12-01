@@ -48,6 +48,11 @@ public:
   SceneManager& operator=(const SceneManager&) = delete;
 
   void setModel(std::shared_ptr<const core::AssemblyIndex> index);
+  // Shows an edited version of the model (an assembly editor's next snapshot,
+  // docs/designs/assembly-editor.md): the parts' presentations whose prototype (by prototypeId)
+  // and color are unchanged are kept, so only the instances are rebuilt. Every part is shown
+  // again, without its transparency, color or explode offset: the caller puts those back.
+  void updateModel(std::shared_ptr<const core::AssemblyIndex> index);
   void clear();
   const std::shared_ptr<const core::AssemblyIndex>& model() const { return _index; }
 
@@ -164,7 +169,15 @@ private:
   std::shared_ptr<const core::AssemblyIndex> _index;
   std::vector<PartEntry> _parts; // indexed by NodeId; empty object for assemblies
   std::unordered_map<const AIS_InteractiveObject*, core::NodeId> _objectToPart;
-  std::map<std::string, OccHandle<XCAFPrs_AISObject>> _prototypes;
+  struct Prototype {
+    OccHandle<XCAFPrs_AISObject> presentation;
+    // The model whose label the presentation reads: an older snapshot after updateModel, kept
+    // open as long as the presentation uses it.
+    std::shared_ptr<const core::AssemblyIndex> owner;
+  };
+  void removeParts();
+  void buildParts();
+  std::map<std::string, Prototype> _prototypes; // by prototypeId and color
   DisplayStyle _style = DisplayStyle::ShadedWithEdges;
   std::vector<int> _selectionModes;
   OccHandle<Graphic3d_SequenceOfHClipPlane> _clipPlanes;

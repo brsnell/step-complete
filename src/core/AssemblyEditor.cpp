@@ -451,6 +451,11 @@ bool AssemblyEditor::redo() {
   return true;
 }
 
+void AssemblyEditor::clearHistory() {
+  _document->ocaf()->ClearUndos();
+  _document->ocaf()->ClearRedos();
+}
+
 SaveResult AssemblyEditor::save(const std::string& utf8Path, LengthUnit unit,
                                 const ProgressCallback& progress) const {
   return saveAssembly(*_snapshot, utf8Path, unit, progress);
