@@ -10,7 +10,7 @@ with serious measurement and PMI (Product Manufacturing Information) support.
 **Status:** M0–M4 are done; M5 (ship v1.0) is in progress, and v1.0.0 shipped for Windows and
 Linux on 2026-11-15. v1.1.0 (M6) shipped on 2026-11-22, v1.2.0 (M7) and v1.3.0 (M8,
 markup) on 2026-11-23, v1.4.0 (M9, exploded view and crash reports) v1.5.0 (M10, part colors) on 2026-11-26 v1.6.0 (M11, measuring with section views) and v1.7.0 (M12, several files in tabs) on 2026-11-30, and v1.8.0 (M13, side-by-side views) on 2026-12-01, see §7a. v2.0.0 (M14, the assembly editor)
-shipped on 2026-12-02. Open work is in
+shipped on 2026-12-01. Open work is in
 [TODOS.md](../TODOS.md).
 
 ---
@@ -450,7 +450,7 @@ Feedback from users can reorder what is left.
   between panes on Windows and macOS, and two views redrawing on the reference machine.
 - Two views of one file, and measuring between two files, keep their own entries in `TODOS.md`.
 
-### M14: v2.0: ✅ shipped as v2.0.0 (2026-12-02)
+### M14: v2.0: ✅ shipped as v2.0.0 (2026-12-01)
 - ✅ **Assembly editor**: File > New Assembly, parts copied in from open files (Add to Assembly,
   dragging between panes, Insert File), placed by typing (Placement panel), by dragging handles in
   the view, or by mating faces, axes and points; sub-assemblies (group, ungroup, rename, Make

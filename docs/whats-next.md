@@ -11,7 +11,7 @@ fences off what is deferred; do not keep a second ordered list here that can dri
   [measurements that follow section views](designs/section-aware-measurement.md)) and v1.7.0 (M12,
   [several files in tabs](designs/multiple-files.md)) on 2026-11-30, and v1.8.0 (M13,
   [side-by-side views](designs/side-by-side-views.md)) on 2026-12-01; and v2.0.0 (M14,
-  [the assembly editor](designs/assembly-editor.md)) on 2026-12-02).
+  [the assembly editor](designs/assembly-editor.md)) on 2026-12-01).
 - **Approved designs:** [`docs/designs/`](designs/).
 - **Dated plans:** [`docs/superpowers/plans/`](superpowers/plans/).
 - **Deferred:** the `## Deferred` section of `TODOS.md` (bundled Mesa on Windows,
