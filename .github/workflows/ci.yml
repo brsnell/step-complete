@@ -1,9 +1,16 @@
 name: CI
 
 on:
+  # Pushes that only change documentation build nothing (README, CHANGELOG, TODOS and the other
+  # Markdown files, and docs/). The ruleset on main requires no check, so a skipped run blocks no
+  # merge.
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "**.md"]
   pull_request:
+    # "labeled": adding ci:macos builds the macOS jobs on a pull request (see the plan job).
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore: ["docs/**", "**.md"]
   workflow_dispatch:
   # Keeps main's vcpkg caches warm. A pull request can only restore caches from its own branch
   # or from main, and GitHub evicts a cache after 7 days without use; an evicted OCCT build costs
@@ -13,7 +20,10 @@ on:
     - cron: "41 3 * * 1,4"
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A new push to a pull request (a fix, a merge from main) cancels the run it supersedes. A run
+  # started by adding a label has a group of its own, per label, so it cancels neither the push's
+  # run nor the ci:macos run (it builds only the macOS jobs, or nothing for another label).
+  group: ci-${{ github.ref }}${{ github.event.action == 'labeled' && format('-label-{0}', github.event.label.name) || '' }}
   # Only pull requests cancel an older run: a run on main may be building the shared cache, and
   # cancelling it would throw that build away.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -25,10 +35,48 @@ env:
   VCPKG_COMMIT: 80aae04504a834399456d74605204bfe514762bf
   VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-cache,readwrite"
   SC_TEST_DATA_DIR: ${{ github.workspace }}/tests/data/downloads
+  # Compiler cache for the project's own code (sccache; OCCT comes from the vcpkg cache).
+  SCCACHE_VERSION: v0.10.0
+  SCCACHE_CACHE_SIZE: 500M
 
 jobs:
+  # Which build jobs this run needs. macOS runners are the slowest to get (macOS x64 most of all)
+  # and the DMGs are not published yet (TODOS.md), so pull requests build macOS only with the
+  # ci:macos label; main, the scheduled runs and manual runs build every platform.
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      builds: ${{ steps.plan.outputs.builds }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          ADDED_LABEL: ${{ github.event.label.name }}
+          HAS_MACOS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:macos') }}
+        run: |
+          linux='{"name":"Linux x64","os":"ubuntu-22.04","triplet":"x64-linux-dynamic","werror":"ON","render-tests":true}'
+          windows='{"name":"Windows x64","os":"windows-2022","triplet":"x64-windows","werror":"ON"}'
+          macos_arm='{"name":"macOS arm64","os":"macos-15","triplet":"arm64-osx-sc","osx-arch":"arm64","werror":"ON"}'
+          # 2016-era Macs are Intel; cross-compiled on the arm64 runner.
+          macos_x64='{"name":"macOS x64","os":"macos-15","triplet":"x64-osx-sc","osx-arch":"x86_64","werror":"ON","skip-tests":true}'
+          if [ "$ACTION" = labeled ]; then
+            # The label run: the macOS jobs for ci:macos, nothing for any other label.
+            if [ "$ADDED_LABEL" = ci:macos ]; then jobs="$macos_arm,$macos_x64"; else jobs=""; fi
+          elif [ "$EVENT" = pull_request ] && [ "$HAS_MACOS_LABEL" != true ]; then
+            jobs="$linux,$windows"
+            echo "macOS is not built on this pull request: add the ci:macos label to build it." >> "$GITHUB_STEP_SUMMARY"
+          else
+            jobs="$linux,$windows,$macos_arm,$macos_x64"
+          fi
+          echo "matrix={\"include\":[$jobs]}" >> "$GITHUB_OUTPUT"
+          echo "builds=$([ -n "$jobs" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   format:
     name: clang-format
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -39,6 +87,7 @@ jobs:
   # Naming conventions (.clang-tidy, CLAUDE.md). Fails on any violation.
   naming:
     name: Naming (clang-tidy)
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -74,33 +123,12 @@ jobs:
 
   build:
     name: ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.builds == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # Oldest supported Linux baseline (glibc 2.35), so binaries run on older distros.
-          - name: Linux x64
-            os: ubuntu-22.04
-            triplet: x64-linux-dynamic
-            werror: "ON"
-            render-tests: true
-          - name: Windows x64
-            os: windows-2022
-            triplet: x64-windows
-            werror: "ON"
-          - name: macOS arm64
-            os: macos-15
-            triplet: arm64-osx-sc
-            osx-arch: arm64
-            werror: "ON"
-          # 2016-era Macs are Intel; cross-compiled on the arm64 runner.
-          - name: macOS x64
-            os: macos-15
-            triplet: x64-osx-sc
-            osx-arch: x86_64
-            werror: "ON"
-            skip-tests: true
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 
     steps:
       - uses: actions/checkout@v7
@@ -148,6 +176,34 @@ jobs:
         with:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
 
+      - name: Install sccache
+        shell: bash
+        run: |
+          case "${{ runner.os }}-${{ runner.arch }}" in
+            Linux-X64) target=x86_64-unknown-linux-musl ;;
+            macOS-ARM64) target=aarch64-apple-darwin ;;
+            macOS-X64) target=x86_64-apple-darwin ;;
+            Windows-X64) target=x86_64-pc-windows-msvc ;;
+            *) echo "No sccache build for ${{ runner.os }}-${{ runner.arch }}"; exit 1 ;;
+          esac
+          name="sccache-$SCCACHE_VERSION-$target"
+          curl -fsSL "https://github.com/mozilla/sccache/releases/download/$SCCACHE_VERSION/$name.tar.gz" | tar -xz
+          mkdir -p .sccache-bin
+          mv "$name"/sccache* .sccache-bin/
+          rm -rf "$name"
+          # A Windows path on Windows (Git Bash's pwd -W), so the next steps find it.
+          echo "$(pwd -W 2>/dev/null || pwd)/.sccache-bin" >> "$GITHUB_PATH"
+          echo "SCCACHE_DIR=$(pwd -W 2>/dev/null || pwd)/.sccache" >> "$GITHUB_ENV"
+
+      # Restored on every run; saved only on main (pushes and the scheduled runs), so pull
+      # requests do not fill the repository's 10 GB of caches and push out the vcpkg builds.
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .sccache
+          key: sccache-${{ matrix.triplet }}-${{ github.sha }}
+          restore-keys: sccache-${{ matrix.triplet }}-
+
       - name: Configure
         shell: bash
         run: |
@@ -159,6 +215,8 @@ jobs:
             -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} \
             -DSC_WARNINGS_AS_ERRORS=${{ matrix.werror }} \
             -DSC_BUILD_TOOLS=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
             "${extra[@]}"
 
       - name: Save vcpkg binary cache
@@ -170,6 +228,20 @@ jobs:
 
       - name: Build
         run: cmake --build --preset vcpkg
+
+      - name: Compiler cache statistics
+        if: always()
+        shell: bash
+        run: |
+          { echo "### Compiler cache (${{ matrix.name }})"; echo '```'; sccache --show-stats; echo '```'; } \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save compiler cache
+        if: ${{ always() && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@v6
+        with:
+          path: .sccache
+          key: sccache-${{ matrix.triplet }}-${{ github.sha }}
 
       - name: Fetch real-world test models
         if: ${{ !matrix.skip-tests }}

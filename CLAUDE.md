@@ -106,7 +106,11 @@ All tests live under `tests/`, run by ctest (`tests/CMakeLists.txt`):
   images) and `app.main_window` (`MainWindow` wiring).
 
 CI (`.github/workflows/ci.yml`) runs `ctest -LE render` on Linux, Windows and macOS, and the
-`render` label under Xvfb + Mesa llvmpipe on Linux only. Pull requests reuse the vcpkg binary cache saved on `main`
+`render` label under Xvfb + Mesa llvmpipe on Linux only. Pull requests build macOS only with the
+`ci:macos` label (adding it starts a macOS-only run); `main`, the scheduled runs and manual runs
+build every platform. Pushes that change only `docs/` or Markdown files run no CI, and a new push to
+a pull request cancels its previous run. The project's own code compiles through sccache, whose
+cache is saved on `main` only. Pull requests reuse the vcpkg binary cache saved on `main`
 (caches from other branches are not visible to them); scheduled runs on `main` keep it from being
 evicted, so a pull request rebuilds OCCT only when it changes `vcpkg.json` or the triplets. A clang-format check runs on every
 push; format with `clang-format -i` (`.clang-format`, 110 columns).
