@@ -1,6 +1,6 @@
 # Assembly editor
 
-Status: APPROVED (2026-12-01); built in Phases 1 to 7, for v2.0.0 (not released yet)
+Status: APPROVED (2026-12-01); built in Phases 1 to 7, shipped in v2.0.0
 
 ## What
 

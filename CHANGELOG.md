@@ -3,7 +3,10 @@
 All notable changes to STEP Complete. The version lives in `VERSION`; a release is the
 tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
 
-## [Unreleased]
+## [2.0.0] - 2026-12-01
+
+Windows installer and portable zip, Linux AppImage, and the Windows debug symbols. The macOS DMGs
+are still built but held back until they pass a hands-on test on a real Mac (see `TODOS.md`).
 
 ### Added
 - Assembly editor, the reason for 2.0: STEP Complete now writes STEP, for assemblies it builds
