@@ -58,6 +58,7 @@
 #include <QGroupBox>
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -2485,6 +2486,52 @@ private Q_SLOTS:
     QVERIFY(undo->text().contains(QStringLiteral("Pattern 3 copies")));
     undo->trigger();
     QCOMPARE(assembly->model()->partInstances().size(), size_t(2));
+  }
+
+  // The Delete key removes assembly instances only from the tree or the view: the Markup and
+  // Measurements panels keep it for their rows (docs/designs/assembly-editor.md).
+  void deleteKeyActsWhereTheFocusIs() {
+    auto* tree = _window->findChild<QTreeView*>(QStringLiteral("assemblyTreeView"));
+    QVERIFY(tree != nullptr);
+    openFixture();
+    tree->selectionModel()->select(tree->model()->index(0, 0, tree->model()->index(0, 0)), // the plate
+                                   QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    sc::app::ModelTab* assembly = _window->addSelectionToAssembly(nullptr);
+    QVERIFY(assembly != nullptr);
+    QCOMPARE(assembly->model()->partInstances().size(), size_t(1));
+
+    // A note, chosen in the Markup panel: Delete there removes the note, not the plate.
+    sc::core::MarkupNote note;
+    note.text = "Check the fit";
+    note.part = assembly->model()->pathId(assembly->model()->partInstances().front());
+    note.point = gp_Pnt(50, 30, 10);
+    const int id = _window->addMarkupNote(note);
+    QVERIFY(id > 0);
+    tree->selectionModel()->select(tree->model()->index(0, 0, tree->model()->index(0, 0)),
+                                   QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    auto* dock = _window->findChild<QDockWidget*>(QStringLiteral("MarkupDock"));
+    QVERIFY(dock != nullptr);
+    dock->show();
+    dock->raise(); // it shares its place with the PMI panel
+    _window->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(_window));
+    auto* list = dock->findChild<QListWidget*>();
+    QVERIFY(list != nullptr);
+    QVERIFY(list->count() >= 1);
+    list->setCurrentRow(0);
+    list->setFocus();
+    QTRY_VERIFY(list->hasFocus());
+    QTest::keyClick(list, Qt::Key_Delete);
+    QCOMPARE(assembly->model()->partInstances().size(), size_t(1)); // the plate is still there
+    QVERIFY(_window->markup().empty());
+
+    // In the tree, Delete removes the selected instance.
+    tree->setFocus();
+    QTRY_VERIFY(tree->hasFocus());
+    tree->selectionModel()->select(tree->model()->index(0, 0, tree->model()->index(0, 0)),
+                                   QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QTest::keyClick(tree, Qt::Key_Delete);
+    QCOMPARE(assembly->model()->partInstances().size(), size_t(0));
   }
 
 private:

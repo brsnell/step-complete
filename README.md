@@ -2,14 +2,18 @@
 
 A fast, lightweight, cross-platform viewer for STEP CAD files (AP203 / AP214 / AP242), with
 accurate measurement and PMI (Product Manufacturing Information: GD&T, dimensions, datums,
-saved views).
+saved views), and a simple assembly editor that lays out parts of open files and saves them as
+STEP.
 
 Built with C++17, [Open CASCADE Technology](https://github.com/Open-Cascade-SAS/OCCT) and
 [Qt 6](https://www.qt.io). MIT licensed.
 
 **Documentation:** [User guide](docs/user-guide.md) · [Packaging](packaging/README.md) · [Performance](docs/performance.md)
 
-> **Status: v1.8 (Windows and Linux packages; macOS packages follow once tested on a Mac).** Opens STEP assemblies (and IGES, STL, OBJ and glTF files) with names, colors
+> **Status: v2.0 (Windows and Linux packages; macOS packages follow once tested on a Mac).** New in
+> 2.0: build assemblies from parts of open files (place them by typing, dragging handles or mating
+> faces and axes; sub-assemblies, patterns, undo) and save them as STEP; the files you open are
+> never written. Opens STEP assemblies (and IGES, STL, OBJ and glTF files) with names, colors
 > and structure; assembly tree, properties, hide/isolate/transparency; measurement on the exact
 > geometry (distance, point to point, angle, radius, entity info, mass properties with
 > validation-property check); PMI from AP242 files (dimensions, tolerances, datums, saved views,
@@ -167,6 +171,11 @@ A run that is not for a `v*` tag only uploads the packages. It does not publish 
 | Section view | `X` (drag a plane's handle to move it) |
 | Exploded view | `Shift+E` (the Exploded View panel sets the distance) |
 | Export image | `Ctrl+Shift+E` |
+| New assembly / save it | `Ctrl+N` / `Ctrl+S` (Edit > Add to Assembly copies selected parts in) |
+| Undo / redo (assemblies) | `Ctrl+Z` / `Ctrl+Shift+Z` |
+| Duplicate / delete instances | `Ctrl+D` / `Delete` (in the Assembly tree or the view) |
+| Group / ungroup / rename | `Ctrl+G` / `Ctrl+Shift+G` / `F2` |
+| Mate a part onto another | `J`, then click a face, edge or corner of each |
 | Saved view (PMI) | double-click it in the PMI panel; View → Show All PMI to reset |
 
 ## Repository layout
