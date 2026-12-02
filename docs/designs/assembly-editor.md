@@ -1,6 +1,6 @@
 # Assembly editor
 
-Status: APPROVED (2026-12-01); Phases 1 to 4 built
+Status: APPROVED (2026-12-01); Phases 1 to 5 built
 
 ## What
 
@@ -363,9 +363,30 @@ hiding), `PlacementPanelTest` (`app.pmi_panel`), `placementDockAndGizmoPlaceInst
 
 Tests: `Mate.*` (7, `core`), `mateMovesAnInstanceOntoAnotherPart` (`app.main_window`).
 
-### Phases 5 and 6
+### Phase 5: sub-assemblies (done 2026-12-02)
 
-- **Phase 5:** sub-assemblies in the tree (decision 13) and Make Unique (decision 6).
+- `AssemblyEditor::group`, `ungroup`, `reparent`, `rename` (instance or definition) and
+  `makeUnique`, each one undo step, every instance keeping its world placement. Group puts the
+  new sub-assembly under the first instance's parent; Ungroup gives the lifted parts the group
+  instance's color where they have none of their own (what they showed inside it). Group and a
+  move into a sub-assembly are refused when a definition would end up inside itself, which
+  shared definitions make possible (a pin of one copy of a pair grouped with the other copy).
+  Make Unique copies the sub-assembly levels and keeps the parts shared.
+- Edit menu and the right-click menus: **Group** (`Ctrl+G`, named "Group N"), **Ungroup**
+  (`Ctrl+Shift+G`), **Rename** (`F2`), **Rename Definition**, **Make Unique** (offered only for a
+  shared sub-assembly). Rename asks in a dialog rather than editing the tree row in place.
+- **Dragging in the tree** moves rows into the sub-assembly (or root) dropped on
+  (`AssemblyTreeModel::setAcceptsDrops`, `nodesDropped`). **Reordering is left out:** XCAF keeps
+  components in label order, so moving one up re-creates every later sibling with a new id, and
+  what the view keeps by id (hidden, colored, selected) would be lost for them.
+
+Tests: 6 core tests (`GroupAndUngroupKeepWorldPlacements`, `AnUngroupedGroupsColorStaysOnItsParts`,
+`ReparentMovesIntoASubAssemblyWhereItWas`, `AGroupCannotHoldTheSubAssemblyItSitsIn`,
+`RenameTheInstanceOrTheDefinition`, `MakeUniqueStopsSharingTheSubAssembly`) and
+`subAssembliesAreGroupedRenamedMovedAndMadeUnique` (`app.main_window`).
+
+### Phase 6
+
 - **Phase 6:** patterns (`core/Pattern`, the dialog with its preview).
 
 ### Phase 7: docs

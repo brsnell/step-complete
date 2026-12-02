@@ -210,6 +210,14 @@ public:
   void deleteSelected();
   // Edit > Mate: picks a feature on the part to move, then where it goes on another part.
   void startMate();
+  // Edit > Group, Ungroup, Rename, Rename Definition, Make Unique (decision 13; decision 6) on the
+  // current assembly's selection. Public for tests; the menu asks for names first.
+  void groupSelected(const QString& name);
+  void ungroupSelected();
+  bool renameSelected(const QString& name, bool definition);
+  void makeSelectedUnique();
+  // Rows dropped on an assembly row in the current assembly's tree: moved into it.
+  void moveIntoSubAssembly(const std::vector<core::NodeId>& nodes, core::NodeId target);
   // Mate's two picks, as the measure tool collected them (public for tests).
   void onMatePicked(const std::vector<core::Pick>& picks);
   std::vector<ModelTab*> assemblyTabs() const;
@@ -498,6 +506,13 @@ private:
   QAction* _deleteAction = nullptr;
   QMenu* _addToAssemblyMenu = nullptr;
   QAction* _mateAction = nullptr;
+  QAction* _groupAction = nullptr;
+  QAction* _ungroupAction = nullptr;
+  QAction* _renameAction = nullptr;
+  QAction* _renameDefinitionAction = nullptr;
+  QAction* _makeUniqueAction = nullptr;
+  QString nextGroupName() const;
+  void renameSelectedDialog(bool definition);
   // The last mate, while it is the last edit: the Placement panel offers its offset and Flip.
   struct LastMate {
     QPointer<ModelTab> tab;

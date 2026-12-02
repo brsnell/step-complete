@@ -25,6 +25,10 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
     another part: two flat faces face each other, two cylinders, edges or circles share an
     axis, two corners or centres meet. Its offset and Flip can be changed in the Placement
     panel right after.
+  - **Sub-assemblies:** Edit > Group (`Ctrl+G`) and Ungroup (`Ctrl+Shift+G`), Rename (`F2`) and
+    Rename Definition, and dragging rows onto a sub-assembly in the Assembly tree. Make Unique gives
+    one copy of a shared sub-assembly its own definition, so editing inside it leaves the other
+    copies alone.
   - **Saving:** File > Save (`Ctrl+S`) and Save As (`Ctrl+Shift+S`) write a STEP file in
     millimetres or inches. Names, colors, layers and materials are kept; PMI is not copied.
     An assembly holding a part from a mesh file (STL, OBJ, glTF) is saved as AP242, which older

@@ -109,6 +109,46 @@ TDF_Label copyDefinition(const TDF_Label& from, const OccHandle<XCAFDoc_ShapeToo
   return copy;
 }
 
+// Copies the assembly levels of a definition in its own document; parts (and their colors,
+// names...) stay the same definitions. For Make Unique.
+TDF_Label copyAssemblyLevels(const TDF_Label& from, const OccHandle<XCAFDoc_ShapeTool>& shapes,
+                             VisMaterialMap& visMaterials) {
+  if (!XCAFDoc_ShapeTool::IsAssembly(from)) {
+    return from;
+  }
+  const TDF_Label copy = shapes->NewShape();
+  markAssembly(copy);
+  copyMetaData(from, copy, visMaterials);
+  NCollection_Sequence<TDF_Label> components;
+  XCAFDoc_ShapeTool::GetComponents(from, components);
+  for (const TDF_Label& component : components) {
+    TDF_Label referred;
+    if (XCAFDoc_ShapeTool::GetReferredShape(component, referred)) {
+      const TDF_Label instance =
+          shapes->AddComponent(copy, copyAssemblyLevels(referred, shapes, visMaterials),
+                               XCAFDoc_ShapeTool::GetLocation(component));
+      copyMetaData(component, instance, visMaterials);
+    }
+  }
+  return copy;
+}
+
+// 'definition' is 'inside' or holds it at any depth: placing it there would make a cycle.
+bool holds(const TDF_Label& definition, const TDF_Label& inside) {
+  if (definition == inside) {
+    return true;
+  }
+  NCollection_Sequence<TDF_Label> components;
+  XCAFDoc_ShapeTool::GetComponents(definition, components);
+  for (const TDF_Label& component : components) {
+    TDF_Label referred;
+    if (XCAFDoc_ShapeTool::GetReferredShape(component, referred) && holds(referred, inside)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 UnitsMethods_LengthUnit stepUnit(LengthUnit unit) {
   switch (unit) {
   case LengthUnit::Micrometer:
@@ -453,6 +493,157 @@ bool AssemblyEditor::transform(const std::vector<std::string>& pathIds, const gp
     }
     return moved;
   });
+}
+
+std::string AssemblyEditor::group(const std::vector<std::string>& pathIds, const std::string& name) {
+  const std::vector<NodeId> instances = editableInstances(pathIds);
+  if (instances.empty()) {
+    return {};
+  }
+  const AssemblyNode& parent = _live->node(_live->node(instances.front()).parent);
+  for (const NodeId id : instances) {
+    if (holds(_live->node(id).prototypeLabel, parent.prototypeLabel)) {
+      return {}; // the group would sit inside one of its own members
+    }
+  }
+  const std::string parentPathId = _live->pathId(parent.id);
+  const gp_Trsf parentWorld = parent.location.Transformation();
+  std::string created;
+  edit(EditKind::Structure, [&] {
+    const TDF_Label definition = _shapes->NewShape();
+    markAssembly(definition);
+    TDataStd_Name::Set(definition, TCollection_ExtendedString(name.c_str(), true));
+    // The group sits where its parent is, so each member keeps its world placement.
+    const TDF_Label groupInstance =
+        _shapes->AddComponent(parent.prototypeLabel, definition, TopLoc_Location());
+    VisMaterialMap visMaterials;
+    for (const NodeId id : instances) {
+      const AssemblyNode& node = _live->node(id);
+      const TDF_Label member =
+          _shapes->AddComponent(definition, node.prototypeLabel,
+                                TopLoc_Location(parentWorld.Inverted() * node.location.Transformation()));
+      copyMetaData(node.instanceLabel, member, visMaterials);
+      _shapes->RemoveComponent(node.instanceLabel);
+    }
+    created = parentPathId + '/' + entryOf(groupInstance);
+    return true;
+  });
+  return created;
+}
+
+std::vector<std::string> AssemblyEditor::ungroup(const std::string& pathId) {
+  const std::vector<NodeId> instances = editableInstances({pathId});
+  if (instances.empty() || _live->node(instances.front()).kind != NodeKind::Assembly) {
+    return {};
+  }
+  const AssemblyNode& group = _live->node(instances.front());
+  const AssemblyNode& parent = _live->node(group.parent);
+  const std::string parentPathId = _live->pathId(parent.id);
+  std::vector<std::string> created;
+  edit(EditKind::Structure, [&] {
+    const gp_Trsf groupLocal = XCAFDoc_ShapeTool::GetLocation(group.instanceLabel).Transformation();
+    const OccHandle<XCAFDoc_ColorTool> colors = XCAFDoc_DocumentTool::ColorTool(_root);
+    Quantity_ColorRGBA groupColor;
+    const bool groupHasColor = colors->GetColor(group.instanceLabel, XCAFDoc_ColorSurf, groupColor);
+    VisMaterialMap visMaterials;
+    NCollection_Sequence<TDF_Label> components;
+    XCAFDoc_ShapeTool::GetComponents(group.prototypeLabel, components);
+    for (const TDF_Label& component : components) {
+      TDF_Label referred;
+      if (!XCAFDoc_ShapeTool::GetReferredShape(component, referred)) {
+        continue;
+      }
+      const gp_Trsf local = groupLocal * XCAFDoc_ShapeTool::GetLocation(component).Transformation();
+      const TDF_Label lifted = _shapes->AddComponent(parent.prototypeLabel, referred, TopLoc_Location(local));
+      copyMetaData(component, lifted, visMaterials);
+      Quantity_ColorRGBA own;
+      if (groupHasColor && !colors->GetColor(lifted, XCAFDoc_ColorSurf, own)) {
+        colors->SetColor(lifted, groupColor, XCAFDoc_ColorSurf); // what it showed inside the group
+      }
+      created.push_back(parentPathId + '/' + entryOf(lifted));
+    }
+    _shapes->RemoveComponent(group.instanceLabel);
+    return true;
+  });
+  return created;
+}
+
+std::vector<std::string> AssemblyEditor::reparent(const std::vector<std::string>& pathIds,
+                                                  const std::string& parentPathId) {
+  const NodeId target = liveNode(parentPathId);
+  if (target == NoNode || _live->node(target).kind != NodeKind::Assembly) {
+    return {};
+  }
+  const AssemblyNode& parent = _live->node(target);
+  std::vector<NodeId> instances;
+  for (const NodeId id : editableInstances(pathIds)) {
+    if (holds(_live->node(id).prototypeLabel, parent.prototypeLabel)) {
+      return {}; // it would contain itself
+    }
+    if (_live->node(id).parent != target) {
+      instances.push_back(id);
+    }
+  }
+  if (instances.empty()) {
+    return {};
+  }
+  const gp_Trsf parentWorld = parent.location.Transformation();
+  std::vector<std::string> created;
+  edit(EditKind::Structure, [&] {
+    VisMaterialMap visMaterials;
+    for (const NodeId id : instances) {
+      const AssemblyNode& node = _live->node(id);
+      const TDF_Label moved =
+          _shapes->AddComponent(parent.prototypeLabel, node.prototypeLabel,
+                                TopLoc_Location(parentWorld.Inverted() * node.location.Transformation()));
+      copyMetaData(node.instanceLabel, moved, visMaterials);
+      _shapes->RemoveComponent(node.instanceLabel);
+      created.push_back(parentPathId + '/' + entryOf(moved));
+    }
+    return true;
+  });
+  return created;
+}
+
+bool AssemblyEditor::rename(const std::string& pathId, const std::string& name, RenameTarget target) {
+  const NodeId id = liveNode(pathId);
+  if (id == NoNode || name.empty()) {
+    return false;
+  }
+  const AssemblyNode& node = _live->node(id);
+  // The root has no instance of its own: its name is the assembly's (definition) name.
+  const TDF_Label label =
+      target == RenameTarget::Definition || node.parent == NoNode ? node.prototypeLabel : node.instanceLabel;
+  OccHandle<TDataStd_Name> current;
+  if (label.FindAttribute(TDataStd_Name::GetID(), current) && toUtf8(current->Get()) == name) {
+    return false;
+  }
+  return edit(EditKind::Structure, [&] {
+    TDataStd_Name::Set(label, TCollection_ExtendedString(name.c_str(), true));
+    return true;
+  });
+}
+
+std::string AssemblyEditor::makeUnique(const std::string& pathId) {
+  const std::vector<NodeId> instances = editableInstances({pathId});
+  if (instances.empty() || _live->node(instances.front()).kind != NodeKind::Assembly) {
+    return {};
+  }
+  const AssemblyNode& node = _live->node(instances.front());
+  const std::string parentPathId = _live->pathId(node.parent);
+  const TDF_Label parentDefinition = _live->node(node.parent).prototypeLabel;
+  std::string created;
+  edit(EditKind::Structure, [&] {
+    VisMaterialMap visMaterials;
+    const TDF_Label copy = copyAssemblyLevels(node.prototypeLabel, _shapes, visMaterials);
+    const TDF_Label instance =
+        _shapes->AddComponent(parentDefinition, copy, XCAFDoc_ShapeTool::GetLocation(node.instanceLabel));
+    copyMetaData(node.instanceLabel, instance, visMaterials);
+    _shapes->RemoveComponent(node.instanceLabel);
+    created = parentPathId + '/' + entryOf(instance);
+    return true;
+  });
+  return created;
 }
 
 bool AssemblyEditor::canUndo() const {

@@ -80,6 +80,24 @@ public:
   // Moves instances by a world transform (applied after their current world placement).
   bool transform(const std::vector<std::string>& pathIds, const gp_Trsf& world);
 
+  // --- Sub-assemblies (decision 13); each instance keeps its world placement --------------
+  // Puts the instances into a new sub-assembly named 'name', under the first one's parent.
+  // Returns the new sub-assembly's id; empty when refused (a sub-assembly would contain itself).
+  std::string group(const std::vector<std::string>& pathIds, const std::string& name);
+  // Moves a sub-assembly's components up into its parent and removes it. Returns their ids.
+  std::vector<std::string> ungroup(const std::string& pathId);
+  // Moves instances into the sub-assembly (or the root) 'parentPathId'. Returns their new ids;
+  // empty when refused (one would contain itself).
+  std::vector<std::string> reparent(const std::vector<std::string>& pathIds, const std::string& parentPathId);
+  enum class RenameTarget {
+    Instance,   // this instance's name (the root: the assembly's)
+    Definition, // the product name every instance of it shares
+  };
+  bool rename(const std::string& pathId, const std::string& name, RenameTarget target);
+  // Gives a sub-assembly instance a definition of its own (decision 6): its sub-assembly levels
+  // are copied, its parts stay shared. Returns its new id; empty for a part or the root.
+  std::string makeUnique(const std::string& pathId);
+
   bool canUndo() const;
   bool canRedo() const;
   bool undo();

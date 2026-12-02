@@ -43,6 +43,16 @@ public:
   QStringList mimeTypes() const override;
   QMimeData* mimeData(const QModelIndexList& indexes) const override;
   Qt::DropActions supportedDragActions() const override { return Qt::CopyAction; }
+  // An assembly's tree takes rows dropped onto its sub-assemblies (docs/designs/assembly-editor.md,
+  // decision 13): nodesDropped says so, and the owner moves them. Off for a file's tree.
+  void setAcceptsDrops(bool accepts) { _acceptsDrops = accepts; }
+  Qt::DropActions supportedDropActions() const override {
+    return _acceptsDrops ? Qt::CopyAction : Qt::IgnoreAction;
+  }
+  bool canDropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
+                       const QModelIndex& parent) const override;
+  bool dropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
+                    const QModelIndex& parent) override;
 
   // What mimeData wrote: the tree model the rows came from (compare it with live models only)
   // and their node ids; nothing for other data.
@@ -56,6 +66,9 @@ public:
 Q_SIGNALS:
   // The user toggled a check box; the owner applies it and calls refreshVisibility().
   void visibilityRequested(core::NodeId node, bool visible);
+  // Rows of 'source' were dropped onto the assembly row 'target' of this tree (node ids; a QList,
+  // as std::vector<int> has a metatype of its own elsewhere).
+  void nodesDropped(const sc::app::AssemblyTreeModel* source, const QList<int>& nodes, int target);
 
 private:
   void computeVisibleCounts();
@@ -65,6 +78,7 @@ private:
   std::vector<int> _rowInParent;  // per node
   std::vector<int> _visibleParts; // per node: visible part instances in subtree
   std::vector<int> _totalParts;   // per node: part instances in subtree
+  bool _acceptsDrops = false;
   QIcon _assemblyIcon;
   QIcon _partIcon;
 };

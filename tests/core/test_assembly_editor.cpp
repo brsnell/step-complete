@@ -596,6 +596,140 @@ TEST(AssemblyEditor, AMoveKeepsTheSnapshotsDocumentAndSavingUsesAnExactCopy) {
   std::filesystem::remove(path);
 }
 
+TEST(AssemblyEditor, GroupAndUngroupKeepWorldPlacements) {
+  Source source;
+  core::AssemblyEditor editor("Assembly 1");
+  const auto added = editor.add(source.index, {source.plate, source.firstPair}, editor.rootPathId());
+  ASSERT_EQ(added.size(), 2U);
+  ASSERT_TRUE(editor.transform({added[1]}, translation(0, 0, 5)));
+  const double volume = totalVolume(*editor.snapshot());
+
+  const std::string group = editor.group(added, "Group 1");
+  ASSERT_FALSE(group.empty());
+  {
+    const auto& snapshot = *editor.snapshot();
+    const core::NodeId node = snapshot.nodeForPathId(group);
+    ASSERT_NE(node, core::NoNode);
+    EXPECT_EQ(snapshot.node(node).name, "Group 1");
+    EXPECT_EQ(snapshot.node(node).kind, core::NodeKind::Assembly);
+    EXPECT_EQ(snapshot.node(node).children.size(), 2U);
+    EXPECT_EQ(snapshot.node(snapshot.roots().front()).children.size(), 1U);
+    expectNear(worldOrigin(snapshot, nodeNamed(snapshot, "Pin pair")), gp_XYZ(10, 10, 15)); // unmoved
+    EXPECT_NEAR(totalVolume(snapshot), volume, 1e-6);
+  }
+
+  // Ungroup: back under the root, where they were.
+  const auto lifted = editor.ungroup(group);
+  ASSERT_EQ(lifted.size(), 2U);
+  const auto& snapshot = *editor.snapshot();
+  EXPECT_EQ(snapshot.node(snapshot.roots().front()).children.size(), 2U);
+  EXPECT_EQ(nodeNamed(snapshot, "Group 1"), core::NoNode); // its definition went with it
+  expectNear(worldOrigin(snapshot, snapshot.nodeForPathId(lifted[1])), gp_XYZ(10, 10, 15));
+  EXPECT_EQ(snapshot.node(snapshot.nodeForPathId(lifted[1])).name, "Pin pair");
+
+  ASSERT_TRUE(editor.undo()); // ungroup
+  EXPECT_NE(editor.snapshot()->nodeForPathId(group), core::NoNode);
+  ASSERT_TRUE(editor.undo()); // group
+  EXPECT_NE(editor.snapshot()->nodeForPathId(added[0]), core::NoNode);
+}
+
+TEST(AssemblyEditor, AnUngroupedGroupsColorStaysOnItsParts) {
+  Source source;
+  core::AssemblyEditor editor("Assembly 1");
+  const auto pair = editor.add(source.index, {source.firstPair}, editor.rootPathId());
+  const auto parts = editor.ungroup(pair.front());
+  ASSERT_EQ(parts.size(), 2U);
+  // The second pin's own green came along; the first pin had none and stays uncolored.
+  const auto& snapshot = *editor.snapshot();
+  EXPECT_FALSE(snapshot.node(snapshot.nodeForPathId(parts[0])).inheritedColor.has_value());
+  ASSERT_TRUE(snapshot.node(snapshot.nodeForPathId(parts[1])).inheritedColor.has_value());
+  EXPECT_TRUE(snapshot.node(snapshot.nodeForPathId(parts[1]))
+                  .inheritedColor->GetRGB()
+                  .IsEqual(Quantity_Color(Quantity_NOC_GREEN)));
+  EXPECT_TRUE(editor.ungroup(parts[0]).empty()); // a part has nothing to ungroup
+}
+
+TEST(AssemblyEditor, ReparentMovesIntoASubAssemblyWhereItWas) {
+  Source source;
+  core::AssemblyEditor editor("Assembly 1");
+  const auto added = editor.add(source.index, {source.plate, source.firstPair}, editor.rootPathId());
+  const auto moved = editor.reparent({added[0]}, added[1]); // the plate into the pair
+  ASSERT_EQ(moved.size(), 1U);
+  const auto& snapshot = *editor.snapshot();
+  const core::NodeId plate = snapshot.nodeForPathId(moved.front());
+  ASSERT_NE(plate, core::NoNode);
+  EXPECT_EQ(snapshot.pathId(snapshot.node(plate).parent), added[1]);
+  expectNear(worldOrigin(snapshot, plate), gp_XYZ(0, 0, 0));
+
+  EXPECT_TRUE(editor.reparent({added[1]}, added[1]).empty());                // into itself
+  EXPECT_TRUE(editor.reparent({added[1]}, editor.rootPathId()).size() == 0); // already there
+  const std::string pinId = snapshot.pathId(snapshot.node(snapshot.nodeForPathId(added[1])).children.at(0));
+  EXPECT_TRUE(editor.reparent({added[1]}, pinId).empty()); // into a part
+}
+
+TEST(AssemblyEditor, AGroupCannotHoldTheSubAssemblyItSitsIn) {
+  Source source;
+  core::AssemblyEditor editor("Assembly 1");
+  const auto pairs = editor.add(source.index, {source.firstPair, source.hiddenPair}, editor.rootPathId());
+  ASSERT_EQ(pairs.size(), 2U);
+  // Both pairs share one definition: grouping a pin of the first with the second pair would put
+  // that definition inside itself.
+  ASSERT_TRUE(editor.undo());
+  ASSERT_TRUE(editor.redo()); // one step to undo: the add
+  const auto before = editor.snapshot();
+  const std::string pinId = before->pathId(before->node(before->nodeForPathId(pairs[0])).children.at(0));
+  EXPECT_TRUE(editor.group({pinId, pairs[1]}, "Loop").empty());
+  EXPECT_EQ(editor.snapshot(), before); // nothing changed
+  ASSERT_TRUE(editor.undo());
+  EXPECT_FALSE(editor.canUndo()); // and no step was added
+}
+
+TEST(AssemblyEditor, RenameTheInstanceOrTheDefinition) {
+  Source source;
+  core::AssemblyEditor editor("Assembly 1");
+  const auto pairs = editor.add(source.index, {source.firstPair, source.hiddenPair}, editor.rootPathId());
+  ASSERT_TRUE(editor.rename(pairs[0], "Left pair", core::AssemblyEditor::RenameTarget::Instance));
+  EXPECT_EQ(editor.snapshot()->node(editor.snapshot()->nodeForPathId(pairs[0])).name, "Left pair");
+  EXPECT_EQ(editor.snapshot()->node(editor.snapshot()->nodeForPathId(pairs[1])).name, "Pin pair");
+
+  ASSERT_TRUE(editor.rename(pairs[1], "Dowel pair", core::AssemblyEditor::RenameTarget::Definition));
+  const auto& snapshot = *editor.snapshot();
+  EXPECT_EQ(snapshot.node(snapshot.nodeForPathId(pairs[1])).name, "Dowel pair");
+  EXPECT_EQ(snapshot.node(snapshot.nodeForPathId(pairs[0])).name, "Left pair"); // its own name wins
+  EXPECT_EQ(snapshot.node(snapshot.nodeForPathId(pairs[0])).prototypeName, "Dowel pair");
+
+  ASSERT_TRUE(editor.rename(editor.rootPathId(), "Fixture B", core::AssemblyEditor::RenameTarget::Instance));
+  EXPECT_EQ(editor.snapshot()->node(editor.snapshot()->roots().front()).name, "Fixture B");
+  EXPECT_FALSE(
+      editor.rename(pairs[0], "Left pair", core::AssemblyEditor::RenameTarget::Instance)); // no change
+  EXPECT_FALSE(editor.rename(pairs[0], "", core::AssemblyEditor::RenameTarget::Instance));
+}
+
+TEST(AssemblyEditor, MakeUniqueStopsSharingTheSubAssembly) {
+  Source source;
+  core::AssemblyEditor editor("Assembly 1");
+  const auto pairs = editor.add(source.index, {source.firstPair, source.hiddenPair}, editor.rootPathId());
+  const auto& before = *editor.snapshot();
+  EXPECT_EQ(before.instanceCount(before.nodeForPathId(pairs[0])), 2);
+
+  const std::string unique = editor.makeUnique(pairs[0]);
+  ASSERT_FALSE(unique.empty());
+  const auto snapshot = editor.snapshot();
+  const core::NodeId own = snapshot->nodeForPathId(unique);
+  const core::NodeId other = snapshot->nodeForPathId(pairs[1]);
+  EXPECT_EQ(snapshot->instanceCount(own), 1);
+  EXPECT_NE(snapshot->prototypeId(own), snapshot->prototypeId(other));
+  EXPECT_EQ(snapshot->uniquePartCount(), 1); // the pins are still one part
+  expectNear(worldOrigin(*snapshot, own), gp_XYZ(10, 10, 10));
+
+  // Moving a pin inside the unique copy leaves the other pair alone.
+  const std::string pin = snapshot->pathId(snapshot->node(own).children.at(0));
+  const std::string otherPin = snapshot->pathId(snapshot->node(other).children.at(0));
+  ASSERT_TRUE(editor.transform({pin}, translation(0, 0, 7)));
+  expectNear(worldOrigin(*editor.snapshot(), editor.snapshot()->nodeForPathId(otherPin)), gp_XYZ(50, 10, 10));
+  EXPECT_TRUE(editor.makeUnique(pin).empty()); // a part
+}
+
 TEST(AssemblyIndex, PlacementsOnlyFromTheSameStructure) {
   const core::AssemblyIndex fixture(test::buildFixtureAssembly(false));
   const core::AssemblyIndex other(test::buildFixtureAssembly(true));
