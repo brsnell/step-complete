@@ -183,7 +183,29 @@ Qt::ItemFlags AssemblyTreeModel::flags(const QModelIndex& index) const {
   if (!index.isValid()) {
     return Qt::NoItemFlags;
   }
-  return Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable | Qt::ItemIsDragEnabled;
+  Qt::ItemFlags flags =
+      Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable | Qt::ItemIsDragEnabled;
+  if (_acceptsDrops && _index->node(nodeId(index)).kind == core::NodeKind::Assembly) {
+    flags |= Qt::ItemIsDropEnabled;
+  }
+  return flags;
+}
+
+bool AssemblyTreeModel::canDropMimeData(const QMimeData* data, Qt::DropAction, int, int,
+                                        const QModelIndex& parent) const {
+  return _acceptsDrops && parent.isValid() && _index->node(nodeId(parent)).kind == core::NodeKind::Assembly &&
+         draggedNodes(data).has_value();
+}
+
+bool AssemblyTreeModel::dropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
+                                     const QModelIndex& parent) {
+  if (!canDropMimeData(data, action, row, column, parent)) {
+    return false;
+  }
+  const std::optional<DraggedNodes> dragged = draggedNodes(data);
+  Q_EMIT nodesDropped(dragged->source, QList<int>(dragged->nodes.begin(), dragged->nodes.end()),
+                      nodeId(parent));
+  return true; // a copy action: the view removes nothing; the owner rebuilds the tree
 }
 
 namespace {

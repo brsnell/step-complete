@@ -968,7 +968,10 @@ void MainWindow::createDocks() {
   _treeView->setUniformRowHeights(true); // fast scrolling in large assemblies
   _treeView->setContextMenuPolicy(Qt::CustomContextMenu);
   _treeView->setDragEnabled(true); // rows onto an assembly's view (Add to Assembly)
-  _treeView->setDragDropMode(QAbstractItemView::DragOnly);
+  // An assembly's own tree also takes its rows, dropped on a sub-assembly (AssemblyTreeModel).
+  _treeView->setDragDropMode(QAbstractItemView::DragDrop);
+  _treeView->setDefaultDropAction(Qt::CopyAction);
+  _treeView->setDropIndicatorShown(true);
   connect(_treeView, &QWidget::customContextMenuRequested, this,
           [this](const QPoint& pos) { showContextMenu(_treeView->viewport(), pos); });
   showTreeOf(_tab);
@@ -1286,6 +1289,24 @@ void MainWindow::createActions() {
   _deleteAction = editMenu->addAction(tr("&Delete"), this, &MainWindow::deleteSelected);
   _deleteAction->setShortcut(QKeySequence::Delete);
   _deleteAction->setStatusTip(tr("Remove the selected instances from the assembly"));
+  editMenu->addSeparator();
+  _groupAction = editMenu->addAction(tr("&Group"), this, [this] { groupSelected(nextGroupName()); });
+  _groupAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_G));
+  _groupAction->setStatusTip(tr("Put the selected instances into a new sub-assembly"));
+  _ungroupAction = editMenu->addAction(tr("U&ngroup"), this, &MainWindow::ungroupSelected);
+  _ungroupAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G));
+  _ungroupAction->setStatusTip(tr("Move a sub-assembly's contents up a level and remove it"));
+  _renameAction = editMenu->addAction(tr("&Rename..."), this, [this] { renameSelectedDialog(false); });
+  _renameAction->setShortcut(Qt::Key_F2);
+  _renameAction->setStatusTip(tr("Name this instance"));
+  _renameDefinitionAction =
+      editMenu->addAction(tr("Rename De&finition..."), this, [this] { renameSelectedDialog(true); });
+  _renameDefinitionAction->setStatusTip(
+      tr("Name the part or sub-assembly every one of its instances shares"));
+  _makeUniqueAction = editMenu->addAction(tr("Make &Unique"), this, &MainWindow::makeSelectedUnique);
+  _makeUniqueAction->setStatusTip(
+      tr("Give this sub-assembly a definition of its own, so editing inside it leaves its copies alone"));
+  editMenu->addSeparator();
   _mateAction = editMenu->addAction(tr("&Mate"), this, &MainWindow::startMate);
   _mateAction->setShortcut(Qt::Key_J); // M is Measure > Entity Info
   _mateAction->setStatusTip(tr("Move a part so that a face, axis or point of it meets one of another part"));
@@ -2421,6 +2442,19 @@ void MainWindow::updateActions() {
     _saveAction->setEnabled(_tab->isAssembly());
     _saveAsAction->setEnabled(_tab->isAssembly());
     _insertFileAction->setEnabled(editable && !_import);
+    {
+      const std::vector<core::NodeId> instances = selectedInstances();
+      const std::vector<core::NodeId> nodes =
+          _tab->isAssembly() ? selectedNodes() : std::vector<core::NodeId>();
+      const auto& index = _tab->scene()->model();
+      const bool oneAssembly =
+          instances.size() == 1 && index->node(instances.front()).kind == core::NodeKind::Assembly;
+      _groupAction->setEnabled(editable && !instances.empty());
+      _ungroupAction->setEnabled(editable && oneAssembly);
+      _renameAction->setEnabled(editable && nodes.size() == 1);
+      _renameDefinitionAction->setEnabled(editable && instances.size() == 1);
+      _makeUniqueAction->setEnabled(editable && oneAssembly && index->instanceCount(instances.front()) > 1);
+    }
     _mateAction->setEnabled(editable && hasModel && _tab->scene()->model()->partInstances().size() >= 2 &&
                             !isMeshModel());
   }
@@ -3009,6 +3043,12 @@ void MainWindow::showContextMenu(QWidget* source, const QPoint& pos) {
   if (_tab->isAssembly()) {
     menu.addAction(_duplicateAction);
     menu.addAction(_deleteAction);
+    menu.addSeparator();
+    menu.addAction(_groupAction);
+    menu.addAction(_ungroupAction);
+    menu.addAction(_renameAction);
+    menu.addAction(_renameDefinitionAction);
+    menu.addAction(_makeUniqueAction);
   }
   menu.exec(source->mapToGlobal(pos));
 }
@@ -4247,6 +4287,13 @@ ModelTab* MainWindow::newAssembly() {
 void MainWindow::showAssembly(ModelTab* tab) {
   _undoGroup->addStack(tab->undoStack());
   connect(tab, &ModelTab::modelEdited, this, [this, tab] { applySnapshot(tab); });
+  tab->treeModel()->setAcceptsDrops(true);
+  connect(tab->treeModel(), &AssemblyTreeModel::nodesDropped, this,
+          [this, tab](const AssemblyTreeModel* source, const QList<int>& nodes, int target) {
+            if (tab == _tab && source == tab->treeModel()) {
+              moveIntoSubAssembly(std::vector<core::NodeId>(nodes.begin(), nodes.end()), target);
+            }
+          });
   connect(tab->placementGizmo(), &render::PlacementGizmo::released, this, [this, tab](const gp_Trsf& world) {
     if (tab == _tab) {
       moveSelectedInstances(world);
@@ -4900,6 +4947,112 @@ void MainWindow::adjustMate(const core::MateOptions& options) {
   _lastMate->stackIndex = _tab->undoStack()->index();
   selectPathIds({_lastMate->pathId});
   updatePlacement();
+}
+
+QString MainWindow::nextGroupName() const {
+  const std::shared_ptr<const core::AssemblyIndex>& index = _tab->scene()->model();
+  for (int number = 1;; ++number) {
+    const std::string name = tr("Group %1").arg(number).toStdString();
+    const bool used = index && std::any_of(index->nodes().begin(), index->nodes().end(),
+                                           [&](const core::AssemblyNode& node) {
+                                             return node.name == name || node.prototypeName == name;
+                                           });
+    if (!used) {
+      return QString::fromStdString(name);
+    }
+  }
+}
+
+void MainWindow::groupSelected(const QString& name) {
+  const std::vector<core::NodeId> nodes = selectedInstances();
+  if (nodes.empty() || _tab->isExploded()) {
+    return;
+  }
+  const std::string group = _tab->editor()->group(pathIdsOf(nodes), name.toStdString());
+  if (group.empty()) {
+    statusBar()->showMessage(
+        tr("These cannot be grouped: the group would sit inside a sub-assembly it holds."), 8000);
+    return;
+  }
+  _tab->recordEdit(tr("Group %n items", nullptr, static_cast<int>(nodes.size())));
+  selectPathIds({group});
+  statusBar()->showMessage(tr("Grouped as %1. Rename it with F2.").arg(name), 6000);
+}
+
+void MainWindow::ungroupSelected() {
+  const std::vector<core::NodeId> nodes = selectedInstances();
+  if (nodes.size() != 1 || _tab->isExploded()) {
+    return;
+  }
+  const QString name = QString::fromStdString(_tab->scene()->model()->node(nodes.front()).name);
+  const std::vector<std::string> lifted = _tab->editor()->ungroup(pathIdsOf(nodes).front());
+  if (lifted.empty()) {
+    return;
+  }
+  _tab->recordEdit(tr("Ungroup %1").arg(name));
+  selectPathIds(lifted);
+}
+
+void MainWindow::renameSelectedDialog(bool definition) {
+  const std::vector<core::NodeId> nodes = definition ? selectedInstances() : selectedNodes();
+  if (!_tab->isAssembly() || nodes.size() != 1) {
+    return;
+  }
+  const core::AssemblyNode& node = _tab->scene()->model()->node(nodes.front());
+  bool ok = false;
+  const QString name = QInputDialog::getText(
+      this, definition ? tr("Rename Definition") : tr("Rename"),
+      definition ? tr("Name of %1, for every instance of it:").arg(QString::fromStdString(node.prototypeName))
+                 : tr("Name of this instance:"),
+      QLineEdit::Normal, QString::fromStdString(definition ? node.prototypeName : node.name), &ok);
+  if (ok) {
+    renameSelected(name.trimmed(), definition);
+  }
+}
+
+bool MainWindow::renameSelected(const QString& name, bool definition) {
+  const std::vector<core::NodeId> nodes = definition ? selectedInstances() : selectedNodes();
+  if (!_tab->isAssembly() || nodes.size() != 1 || name.isEmpty()) {
+    return false;
+  }
+  const std::string pathId = _tab->scene()->model()->pathId(nodes.front());
+  const auto target = definition ? core::AssemblyEditor::RenameTarget::Definition
+                                 : core::AssemblyEditor::RenameTarget::Instance;
+  if (!_tab->editor()->rename(pathId, name.toStdString(), target)) {
+    return false;
+  }
+  _tab->recordEdit(tr("Rename %1").arg(name));
+  return true;
+}
+
+void MainWindow::makeSelectedUnique() {
+  const std::vector<core::NodeId> nodes = selectedInstances();
+  if (nodes.size() != 1 || _tab->isExploded()) {
+    return;
+  }
+  const QString name = QString::fromStdString(_tab->scene()->model()->node(nodes.front()).name);
+  const std::string unique = _tab->editor()->makeUnique(pathIdsOf(nodes).front());
+  if (unique.empty()) {
+    return;
+  }
+  _tab->recordEdit(tr("Make %1 Unique").arg(name));
+  selectPathIds({unique});
+  statusBar()->showMessage(
+      tr("%1 has a definition of its own now: editing inside it leaves its copies alone.").arg(name), 8000);
+}
+
+void MainWindow::moveIntoSubAssembly(const std::vector<core::NodeId>& nodes, core::NodeId target) {
+  const std::shared_ptr<const core::AssemblyIndex> index = _tab->scene()->model();
+  if (!_tab->isAssembly() || !index || _tab->isExploded() || target == core::NoNode) {
+    return;
+  }
+  const std::vector<std::string> moved = _tab->editor()->reparent(pathIdsOf(nodes), index->pathId(target));
+  if (moved.empty()) {
+    statusBar()->showMessage(tr("Nothing moved: a sub-assembly cannot go inside itself."), 6000);
+    return;
+  }
+  _tab->recordEdit(tr("Move into %1").arg(QString::fromStdString(index->node(target).name)));
+  selectPathIds(moved);
 }
 
 } // namespace sc::app

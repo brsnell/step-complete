@@ -2371,6 +2371,97 @@ private Q_SLOTS:
     QVERIFY(!mateBox->isVisibleTo(panel)); // the mate is no longer the last edit
   }
 
+  // docs/designs/assembly-editor.md, Phase 5: sub-assemblies in the tree, and Make Unique.
+  void subAssembliesAreGroupedRenamedMovedAndMadeUnique() {
+    auto* undo = _window->findChild<QAction*>(QStringLiteral("undoAction"));
+    auto* tree = _window->findChild<QTreeView*>(QStringLiteral("assemblyTreeView"));
+    QAction* group = menuAction(*_window, QStringLiteral("&Edit"), QStringLiteral("&Group"));
+    QAction* ungroup = menuAction(*_window, QStringLiteral("&Edit"), QStringLiteral("U&ngroup"));
+    QAction* unique = menuAction(*_window, QStringLiteral("&Edit"), QStringLiteral("Make &Unique"));
+    QVERIFY(undo && tree && group && ungroup && unique);
+    // The rows under the root, by name (the first with that name).
+    const auto rows = [tree](const QStringList& names) {
+      QItemSelection selection;
+      QAbstractItemModel* model = tree->model();
+      const QModelIndex root = model->index(0, 0);
+      QStringList found;
+      for (int row = 0; row < model->rowCount(root); ++row) {
+        const QModelIndex child = model->index(row, 0, root);
+        if (names.contains(child.data().toString()) && !found.contains(child.data().toString())) {
+          found.append(child.data().toString());
+          selection.select(child, child);
+        }
+      }
+      return selection;
+    };
+    const auto select = [tree](const QItemSelection& selection) {
+      tree->selectionModel()->select(selection,
+                                     QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    };
+    const auto rootRows = [tree] { return tree->model()->rowCount(tree->model()->index(0, 0)); };
+
+    openFixture();
+    QVERIFY(!group->isEnabled());
+    { // the plate and both pairs
+      QItemSelection all;
+      const QModelIndex fixtureRoot = tree->model()->index(0, 0);
+      all.select(tree->model()->index(0, 0, fixtureRoot), tree->model()->index(2, 0, fixtureRoot));
+      select(all);
+    }
+    sc::app::ModelTab* assembly = _window->addSelectionToAssembly(nullptr);
+    QVERIFY(assembly != nullptr);
+    QCOMPARE(rootRows(), 3);
+
+    // Group the plate and the first pair: two rows under the root, the group selected.
+    select(rows({QStringLiteral("Base plate"), QStringLiteral("Pin pair")}));
+    QVERIFY(group->isEnabled());
+    QVERIFY(ungroup->isEnabled() == false); // two instances
+    group->trigger();
+    QCOMPARE(rootRows(), 2);
+    QCOMPARE(tree->selectionModel()->selectedRows().size(), 1);
+    QCOMPARE(tree->selectionModel()->selectedRows().front().data().toString(), QStringLiteral("Group 1"));
+    QVERIFY(undo->text().contains(QStringLiteral("Group")));
+    QCOMPARE(assembly->model()->partInstances().size(), size_t(5));
+
+    // Rename it; then ungroup: three rows again, the parts selected.
+    QVERIFY(_window->renameSelected(QStringLiteral("Clamp"), false));
+    QCOMPARE(tree->selectionModel()->selectedRows().front().data().toString(), QStringLiteral("Clamp"));
+    QVERIFY(ungroup->isEnabled());
+    ungroup->trigger();
+    QCOMPARE(rootRows(), 3);
+    QCOMPARE(tree->selectionModel()->selectedRows().size(), 2);
+
+    // The pairs share a definition: Make Unique is offered, and stops the sharing.
+    select(rows({QStringLiteral("Pin pair")}));
+    QVERIFY(unique->isEnabled());
+    const sc::core::NodeId before =
+        assembly->treeModel()->nodeId(qobject_cast<QSortFilterProxyModel*>(tree->model())
+                                          ->mapToSource(tree->selectionModel()->selectedRows().front()));
+    QCOMPARE(assembly->model()->instanceCount(before), 2);
+    unique->trigger();
+    const sc::core::NodeId after =
+        assembly->treeModel()->nodeId(qobject_cast<QSortFilterProxyModel*>(tree->model())
+                                          ->mapToSource(tree->selectionModel()->selectedRows().front()));
+    QCOMPARE(assembly->model()->instanceCount(after), 1);
+    QVERIFY(!unique->isEnabled()); // nothing shared any more
+
+    // Drop the plate on a pair's row in the tree: it moves into the pair.
+    QAbstractItemModel* proxy = tree->model();
+    const QModelIndexList plateRows = rows({QStringLiteral("Base plate")}).indexes();
+    QVERIFY(!plateRows.isEmpty());
+    std::unique_ptr<QMimeData> data(proxy->mimeData({plateRows.front()}));
+    const QModelIndex pairRow = rows({QStringLiteral("Pin pair")}).indexes().front();
+    // A drop onto a row arrives as row -1, column -1 (what QTreeView sends; the proxy maps it).
+    QVERIFY(proxy->canDropMimeData(data.get(), Qt::CopyAction, -1, -1, pairRow));
+    QVERIFY(!proxy->canDropMimeData(data.get(), Qt::CopyAction, -1, -1, plateRows.front())); // onto a part
+    QVERIFY(proxy->dropMimeData(data.get(), Qt::CopyAction, -1, -1, pairRow));
+    QCOMPARE(rootRows(), 2);
+    QVERIFY(undo->text().contains(QStringLiteral("Move into Pin pair")));
+    QCOMPARE(assembly->model()->partInstances().size(), size_t(5));
+    undo->trigger();
+    QCOMPARE(rootRows(), 3);
+  }
+
 private:
   // The current tab's measure tool: each open file has its own.
   MeasureTool* tool() const { return _window->currentTab()->measureTool(); }
