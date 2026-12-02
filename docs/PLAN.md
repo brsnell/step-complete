@@ -9,7 +9,8 @@ with serious measurement and PMI (Product Manufacturing Information) support.
 
 **Status:** M0–M4 are done; M5 (ship v1.0) is in progress, and v1.0.0 shipped for Windows and
 Linux on 2026-11-15. v1.1.0 (M6) shipped on 2026-11-22, v1.2.0 (M7) and v1.3.0 (M8,
-markup) on 2026-11-23, v1.4.0 (M9, exploded view and crash reports) v1.5.0 (M10, part colors) on 2026-11-26 v1.6.0 (M11, measuring with section views) and v1.7.0 (M12, several files in tabs) on 2026-11-30, and v1.8.0 (M13, side-by-side views) on 2026-12-01, see §7a. Open work is in
+markup) on 2026-11-23, v1.4.0 (M9, exploded view and crash reports) v1.5.0 (M10, part colors) on 2026-11-26 v1.6.0 (M11, measuring with section views) and v1.7.0 (M12, several files in tabs) on 2026-11-30, and v1.8.0 (M13, side-by-side views) on 2026-12-01, see §7a. M14 (v2.0, the assembly editor) is
+built and not released yet. Open work is in
 [TODOS.md](../TODOS.md).
 
 ---
@@ -31,7 +32,10 @@ markup) on 2026-11-23, v1.4.0 (M9, exploded view and crash reports) v1.5.0 (M10,
 - Native-feeling app on all three platforms, packaged installers, file associations.
 
 ### Non-goals (v1.0)
-- Editing geometry or PMI, writing STEP. (Read-only viewer; keeps scope and risk down.)
+- Editing geometry or PMI, writing STEP. (Read-only viewer; keeps scope and risk down.) Narrowed
+  in v2.0: STEP is written for assemblies built in the assembly editor
+  ([design](designs/assembly-editor.md)), never for a file that was opened; geometry and PMI stay
+  read-only.
 - Other formats besides STEP. The architecture keeps the door open (OCCT's `DE_Wrapper` handles
   IGES, glTF, OBJ, STL, VRML), but we won't polish them for v1. IGES and mesh formats came in v1.2 (§7a,
   [IGES](designs/iges-import.md), [meshes](designs/mesh-import.md)).
@@ -445,6 +449,15 @@ Feedback from users can reorder what is left.
   together ([design](designs/side-by-side-views.md)). Hands-on checks pending: moving a view
   between panes on Windows and macOS, and two views redrawing on the reference machine.
 - Two views of one file, and measuring between two files, keep their own entries in `TODOS.md`.
+
+### M14: v2.0: built, not released yet
+- ✅ **Assembly editor**: File > New Assembly, parts copied in from open files (Add to Assembly,
+  dragging between panes, Insert File), placed by typing (Placement panel), by dragging handles in
+  the view, or by mating faces, axes and points; sub-assemblies (group, ungroup, rename, Make
+  Unique), linear and circular patterns, undo, and Save as STEP AP214 (AP242 with a mesh part)
+  ([design](designs/assembly-editor.md)). A major version: the viewer now writes STEP.
+- Left for later (the design's Later section): editing an opened file in place, persistent mates,
+  autosave, AP242 with PMI, and reordering rows by drag.
 
 ### Candidates, not scheduled
 Seen in other viewers. Waiting on user demand: 3D mouse (3Dconnexion) support. The other deferred

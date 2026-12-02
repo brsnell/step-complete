@@ -1,15 +1,18 @@
 # STEP Complete user guide
 
-STEP Complete (v1.8) is a fast, lightweight viewer for STEP CAD files (AP203, AP214, AP242) with
+STEP Complete (v2.0) is a fast, lightweight viewer for STEP CAD files (AP203, AP214, AP242) with
 exact measurement, PMI display (GD&T, dimensions, datums, saved views), section views, and image
-and geometry export. This guide describes what the application does; menu names appear as **Menu > Item**.
+and geometry export. It also builds new assemblies from parts of the files you open, and saves them
+as STEP (section 11). This guide describes what the application does; menu names appear as
+**Menu > Item**.
 
 Contents: [Installing](#1-installing) | [Requirements](#2-system-requirements) |
 [Opening files](#3-opening-files) | [Navigating](#4-navigating-the-3d-view) |
 [Assembly and properties](#5-assembly-tree-and-properties) | [Measuring](#6-measuring) |
 [PMI](#7-pmi) | [Sections](#8-section-views) | [Exploded view](#exploded-view) |
-[Export](#9-exporting) | [Markup](#10-markup) | [Preferences](#11-preferences) | [Shortcuts](#12-keyboard-shortcut-reference) |
-[Troubleshooting](#13-troubleshooting)
+[Export](#9-exporting) | [Markup](#10-markup) | [Building an assembly](#11-building-an-assembly) |
+[Preferences](#12-preferences) | [Shortcuts](#13-keyboard-shortcut-reference) |
+[Troubleshooting](#14-troubleshooting)
 
 ![STEP Complete showing an assembly](images/m1-as1.png)
 
@@ -612,8 +615,9 @@ folder is remembered.
 
 ### Geometry (STL, OBJ, glTF)
 
-**File > Export Geometry...** saves part meshes for 3D printing, other tools or the web. STEP
-Complete never writes STEP files.
+**File > Export Geometry...** saves part meshes for 3D printing, other tools or the web. It does
+not write STEP: an assembly you build is saved as STEP with **File > Save** (section 11), and a file
+you opened is never written.
 
 1. Choose the **Format**:
    - **STL, one file**: every part in place in one binary STL, for printing the assembly.
@@ -700,7 +704,103 @@ was made for a model with another name). Markup is attached to parts by their pl
 model, so it only lands where it should on the same model or a revision of it; items whose part
 the open model does not have are listed as "(part missing)" and not drawn.
 
-## 11. Preferences
+## 11. Building an assembly
+
+STEP Complete can lay out a new assembly from parts and sub-assemblies of the files you open, and
+save it as a STEP file. It places parts; it never changes their shapes. A file you open is never
+edited or written: what you build is a new file.
+
+### Starting an assembly
+
+- **File > New Assembly** (`Ctrl+N`) opens an empty assembly in a tab of its own, named
+  "Assembly 1" until you save it.
+- **File > Edit as New Assembly** copies the whole model shown into a new assembly, as a starting
+  point. The file stays as it is.
+- A file STEP Complete saved opens as an assembly again, ready to edit.
+
+### Adding parts
+
+- **Edit > Add to Assembly** (also in the right-click menus) copies the selected parts or
+  sub-assemblies of the file shown into an open assembly, or into a new one. Each lands where it
+  sat in its file, so parts modelled together line up straight away.
+- With two files side by side (section 3), drag rows from the Assembly tree onto the assembly's
+  view in the other side.
+- **Edit > Insert File...** copies a whole file into the assembly without opening it in a tab.
+- A part added more than once stays one part definition, so the saved file and the parts list
+  count it as one part used several times. Names, colors, layers, materials and attributes come
+  along. **PMI does not**: its annotations belong to the original file; the status bar says so.
+- **Edit > Duplicate** (`Ctrl+D`) adds a copy of each selected instance at the same place, and
+  **Edit > Delete** (`Delete`) removes them.
+
+### Placing parts
+
+In an assembly a click in the view selects the whole instance under the assembly that the part
+belongs to; choose a part inside a sub-assembly in the Assembly tree.
+
+- **The Placement panel** (shown while an assembly is current) gives the selected instance's
+  position and rotation (about X, then Y, then Z, in degrees), relative to its **Parent assembly**
+  or to the **World**. Type a value and press `Enter` to move it there. **Move by** moves any number
+  of selected instances along X, Y and Z; **Turn by** turns them about an X, Y or Z axis through
+  the middle of the selection.
+- **The handles in the view** appear on the selection: drag an arrow to move along it, a square
+  to move in its plane, or a ring to turn about its axis. Moves go in 1 mm steps and turns in 15°
+  steps; hold `Shift` while dragging to move freely. They hide while you measure, add a note or
+  pick a face for a section plane. In a straight top, front or side view a ring seen edge-on lies
+  over an arrow and catches the click: turn the view a little.
+- **Edit > Mate** (`J`) moves one part onto another in one step: click a face, edge or corner of
+  the part to move, then where it goes on another part.
+  - Two **flat faces**: the faces end up against each other.
+  - Two **axes** (cylinders, cones, round or straight edges): the part lines up on the other's
+    axis, keeping its position along it; two circles also meet at their centres.
+  - Two **points** (corners, circle or sphere centres): the points meet.
+  Right after a mate, the Placement panel offers its **Offset** (a gap between the faces, or a shift
+  along the axis) and **Flip** (faces facing the same way, the axis reversed). The mate is a single
+  move: nothing keeps the parts together afterwards.
+
+### Sub-assemblies
+
+- **Edit > Group** (`Ctrl+G`) puts the selected instances into a new sub-assembly ("Group 1");
+  **Ungroup** (`Ctrl+Shift+G`) moves its contents up a level and removes it. Parts stay where they
+  are.
+- Drag rows in the Assembly tree onto a sub-assembly (or the assembly itself) to move them into
+  it. The order of rows cannot be changed.
+- **Rename** (`F2`) names the selected instance; **Rename Definition** renames the part or
+  sub-assembly for every copy of it.
+- A sub-assembly used more than once is one definition, as in any STEP file: moving a part inside
+  one copy moves it in every copy, and the Placement panel says so. **Make Unique** gives the
+  selected copy a definition of its own first.
+
+### Patterns
+
+**Edit > Pattern...** (also on the Placement panel) copies the selected instances:
+- **Linear**: a count and spacing along X, Y or Z, with a second axis for a grid.
+- **Circular**: a count about an X, Y or Z axis through the middle of the selection or the origin,
+  around the whole circle or over a given angle.
+
+The view previews the copies in outline while the dialog is open; after OK they are ordinary
+instances, selected.
+
+### Undo, saving and closing
+
+- **Edit > Undo** (`Ctrl+Z`) and **Redo** (`Ctrl+Shift+Z`, or `Ctrl+Y` on Windows) step through
+  every change of the assembly shown. An unsaved change shows `*` on the tab and in the title.
+- **File > Save** (`Ctrl+S`) and **Save As...** (`Ctrl+Shift+S`) write a STEP file. Choose the
+  unit as the file type: **STEP, millimetres** or **STEP, inches**. The file keeps names, colors,
+  layers and materials; hidden parts are saved shown (hiding is how you look at it, not part of the
+  assembly). An assembly with a part from a mesh file (STL, OBJ, glTF) is saved as AP242, which
+  older CAD software may not open; the status bar says so. Saving over a file open in another tab
+  is refused.
+- **Close**, **Close All** and **Quit** ask whether to save each changed assembly.
+- Saved views, part colors and notes of an assembly are kept with it like a file's (section 10).
+
+### Other tools
+
+Measuring, section views, notes, the checks (Check Clashes is useful here), Export Image, Export
+Geometry and Export Parts List all work on an assembly as it is. The exploded view and editing
+exclude each other: exploding turns the edit commands off, and an edit puts the parts back
+together. **Compare With** is not offered for an assembly.
+
+## 12. Preferences
 
 **File > Preferences...** (on macOS it appears in the application menu). Changes preview live;
 **OK** saves them, **Cancel** reverts.
@@ -716,13 +816,21 @@ Measurement units and precision are set in the **Measure** menu and are remember
 Preferences are stored per user by Qt's settings mechanism (registry on Windows, a plist file on
 macOS, a configuration file under `~/.config` on Linux).
 
-## 12. Keyboard shortcut reference
+## 13. Keyboard shortcut reference
 
 On macOS the `Ctrl` of the standard file shortcuts is the Command key.
 
 | Key | Action |
 |---|---|
+| `Ctrl+N` | New assembly |
 | `Ctrl+O` | Open file |
+| `Ctrl+S` / `Ctrl+Shift+S` | Save / Save As (an assembly) |
+| `Ctrl+Z` | Undo (an assembly) |
+| `Ctrl+Shift+Z`, `Ctrl+Y` (Windows) | Redo |
+| `Ctrl+D` | Duplicate the selected instances |
+| `Ctrl+G` / `Ctrl+Shift+G` | Group / Ungroup |
+| `F2` | Rename the selected instance |
+| `J` | Mate |
 | `Ctrl+W` | Close the file shown |
 | `Ctrl+Shift+W` | Close all files |
 | `Ctrl+Tab`, `Ctrl+PgDown` | Next file (tab) |
@@ -735,7 +843,7 @@ On macOS the `Ctrl` of the standard file shortcuts is the Command key.
 | `Ctrl+Shift+V` | Save the current view (View > Saved Views) |
 | `Ctrl+Shift+N` | Add a note (Markup menu) |
 | `Ctrl+Shift+K` | Sketch on or off (Markup menu) |
-| `Ctrl+Q` | Quit |
+| `Ctrl+Q` | Quit (asks to save changed assemblies) |
 | `Ctrl+F` | Find part (filter the Assembly tree) |
 | `F` | Fit all |
 | `Shift+F` | Fit selection |
@@ -757,19 +865,20 @@ On macOS the `Ctrl` of the standard file shortcuts is the Command key.
 | `R` | Measure: radius / diameter |
 | `Shift+M` | Mass properties |
 | `Esc` | Stop measuring, cancel a section plane's or a note's face pick, or stop sketching |
-| `Delete` | Remove the selected measurements (in the Measurements panel; also `Backspace` on macOS) or notes and sketches (in the Markup panel) |
+| `Delete` | Remove the selected instances from an assembly; in the Measurements panel the selected measurements (also `Backspace` on macOS), in the Markup panel the selected notes and sketches |
 
 Mouse: left drag orbit; middle drag or Shift + left drag pan; wheel or Ctrl + left drag zoom;
 left click select; Shift + click add to selection; right click context menu. On a file's tab:
 middle click closes it; right click for Close Others, Close Tabs to the Right, Move to Other
 Pane, Copy Path and Show in Folder.
 
-Menu items without shortcuts: Open Recent, Export Geometry, Export Parts List, Manage Saved Views, Set Material,
+Menu items without shortcuts: Edit as New Assembly, Add to Assembly, Insert File, Rename Definition,
+Make Unique, Pattern, Open Recent, Export Geometry, Export Parts List, Manage Saved Views, Set Material,
 Clear Material, Check Geometry, Check Clashes, Wall Thickness, Compare With, Show Markup, Export Markup,
 Import Markup, Delete All Markup, Mass Unit, Preferences, Show All PMI, PMI Labels from Semantics,
 Antialiasing, Show Frame Rate, Split Down, Panels, Length Unit, Precision, Angle Unit, Help items.
 
-## 13. Troubleshooting
+## 14. Troubleshooting
 
 **The 3D view is black, blank or shows a "Graphics Error".** Update your GPU driver first. On
 Linux, start with `--software-gl`. Check **Help > Graphics Information...** to see what the

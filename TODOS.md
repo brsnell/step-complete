@@ -192,7 +192,7 @@ what the tabs work must keep possible for each.
 
 **Why:** Users want to lay out assemblies from existing parts without a full CAD package.
 
-**Update 2026-12-01:** design approved ([assembly-editor.md](docs/designs/assembly-editor.md)), to ship as v2.0.0. Scope: new assemblies only, numeric, gizmo and mate placement, sub-assemblies, undo, patterns. Phases 1 (the core editor and STEP saving) and 2 (assembly tabs: new, add, insert, duplicate, delete, undo, save, close prompts) are built, Phase 3 (the Placement panel and the 3D handles), Phase 4 (Mate), Phase 5 (sub-assemblies) and Phase 6 (patterns); Phase 7 (the docs, and the v2.0.0 release) is next.
+**Update 2026-12-01:** design approved ([assembly-editor.md](docs/designs/assembly-editor.md)), to ship as v2.0.0. Scope: new assemblies only, numeric, gizmo and mate placement, sub-assemblies, undo, patterns. All seven phases are built (2026-12-02), for v2.0.0 (M14, not released yet). Still to do: try it by hand on Windows with a real GPU (the placement handles and dragging between panes) and on macOS with the package test. Left for later, each when users ask: editing an opened file in place, persistent mates, autosave and recovery, AP242 output with PMI, reordering rows by drag, and pattern or mate axes taken from a picked edge or face.
 
 **Context:** Turns the viewer into an editor: untitled and modified tabs, save prompts, and a scene and assembly index that change after load. Largest of these; needs its own design. Saving STEP must not hand OCCT a hidden component instance: `STEPCAFControl_Writer` crashes in `writeColors` on one (OCCT 7.6 and still 8.0.1, checked 2026-12-01; see `tests/support/TestModels.h`).
 

@@ -1291,6 +1291,11 @@ void MainWindow::createActions() {
   _deleteAction = editMenu->addAction(tr("&Delete"), this, &MainWindow::deleteSelected);
   _deleteAction->setShortcut(QKeySequence::Delete);
   _deleteAction->setStatusTip(tr("Remove the selected instances from the assembly"));
+  // Only where instances are chosen, the Assembly tree and the 3D views: the Measurements and
+  // Markup panels take the Delete key for their own rows.
+  _deleteAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+  _treeView->addAction(_deleteAction);
+  _panes->addAction(_deleteAction);
   editMenu->addSeparator();
   _groupAction = editMenu->addAction(tr("&Group"), this, [this] { groupSelected(nextGroupName()); });
   _groupAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_G));

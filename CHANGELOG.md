@@ -6,7 +6,9 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
 ## [Unreleased]
 
 ### Added
-- Assembly editor (in progress, for 2.0; [design](docs/designs/assembly-editor.md)):
+- Assembly editor, the reason for 2.0: STEP Complete now writes STEP, for assemblies it builds
+  (never for a file you opened). [User guide](docs/user-guide.md#11-building-an-assembly),
+  [design](docs/designs/assembly-editor.md).
   - **Starting an assembly:** File > New Assembly (`Ctrl+N`) opens an untitled assembly in a
     tab, and File > Edit as New Assembly copies the current model into one. The file itself is
     never changed.

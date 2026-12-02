@@ -1,6 +1,6 @@
 # Assembly editor
 
-Status: APPROVED (2026-12-01); Phases 1 to 6 built
+Status: APPROVED (2026-12-01); built in Phases 1 to 7, for v2.0.0 (not released yet)
 
 ## What
 
@@ -406,11 +406,19 @@ Tests: `Pattern.*` (4, `core`), `AssemblyEditor.PatternAddsCopiesAsOneStep`, `Pa
 (`app.pmi_panel`), `aPatternPreviewShowsCopiesUntilCleared` (`render.viewport_smoke`) and
 `patternsCopyTheSelectedInstances` (`app.main_window`).
 
-### Phase 7: docs
+### Phase 7: docs (done 2026-12-02)
 
-`docs/user-guide.md` (a "Building an assembly" chapter, the menus, the shortcut table), the
-README, `docs/PLAN.md` (§1's non-goal and a new milestone), `TODOS.md`, and `CHANGELOG.md`. Release
-as **v2.0.0** (decided 2026-12-01): the viewer becomes an editor, and STEP writing is new.
+`docs/user-guide.md` (section 11, "Building an assembly", the Edit menu's items and the shortcut
+table; later sections renumbered), the README (description, status, controls), `docs/PLAN.md`
+(§1's non-goal narrowed to editor-built assemblies, milestone M14), `TODOS.md`,
+`docs/whats-next.md` and `CHANGELOG.md`. Release as **v2.0.0** (decided 2026-12-01): the viewer
+becomes an editor, and STEP writing is new.
+
+Found while writing the shortcut table: Edit > Delete's `Delete` was a window-wide shortcut, so
+in an assembly with a selection it made the Markup panel's own `Delete` ambiguous (nothing
+happened) and took the key from the Measurements panel (which reads key presses). It now applies
+only in the Assembly tree and the panes (`Qt::WidgetWithChildrenShortcut`); test
+`deleteKeyActsWhereTheFocusIs` (`app.main_window`).
 
 ## Tests
 
