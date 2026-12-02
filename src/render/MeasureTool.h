@@ -46,6 +46,11 @@ public:
   void setMode(std::optional<core::MeasureMode> mode);
   std::optional<core::MeasureMode> mode() const { return _mode; }
   bool isActive() const { return _mode.has_value(); }
+  // Picks 'count' vertices, edges or faces (section caps included) for another tool, Mate
+  // (docs/designs/assembly-editor.md, decision 8): each set of picks is emitted as
+  // picksCollected rather than measured, and picking goes on until setMode(std::nullopt).
+  void collectPicks(int count);
+  bool isCollecting() const { return _collect > 0 && _mode.has_value(); }
 
   void setDisplayOptions(const core::MeasureDisplayOptions& options) { _options = options; }
   const core::MeasureDisplayOptions& displayOptions() const { return _options; }
@@ -82,6 +87,7 @@ public Q_SLOTS:
 
 Q_SIGNALS:
   void measured(const sc::core::Measurement& measurement);
+  void picksCollected(const std::vector<sc::core::Pick>& picks);
   // After each pick: how many are collected and how many the mode needs.
   void pickProgress(int picked, int required);
 
@@ -108,7 +114,10 @@ private:
   SceneManager* _scene;
   std::optional<core::MeasureMode> _mode;
   core::MeasureDisplayOptions _options;
+  int requiredPicks() const;
+
   std::vector<PendingPick> _picks;
+  int _collect = 0; // picks to collect rather than measure (collectPicks); 0: measuring
   std::map<int, OccHandle<WitnessPresentation>> _witnesses;
   // Cap faces by part and plane, for the planes they were computed with.
   const core::AssemblyIndex* _capModel = nullptr;

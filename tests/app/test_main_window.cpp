@@ -22,6 +22,8 @@
 #include "app/TabPane.h"
 #include "app/ThicknessJob.h"
 #include "app/ThicknessPanel.h"
+#include "core/AssemblyEditor.h"
+#include "core/Measure.h"
 #include "core/StepImporter.h"
 #include "core/Version.h"
 #include "render/AisCompat.h"
@@ -53,6 +55,7 @@
 #include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QGroupBox>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMenu>
@@ -72,6 +75,8 @@
 #include <QTreeWidget>
 
 #include <AIS_InteractiveContext.hxx>
+#include <TopExp_Explorer.hxx>
+#include <gp_Vec.hxx>
 
 #include <algorithm>
 #include <cmath>
@@ -2273,6 +2278,97 @@ private Q_SLOTS:
       }
     }
     QVERIFY(found);
+  }
+
+  // docs/designs/assembly-editor.md, Phase 4: Mate moves a part's instance onto another, once.
+  void mateMovesAnInstanceOntoAnotherPart() {
+    auto* undo = _window->findChild<QAction*>(QStringLiteral("undoAction"));
+    auto* tree = _window->findChild<QTreeView*>(QStringLiteral("assemblyTreeView"));
+    auto* panel = _window->findChild<sc::app::PlacementPanel*>();
+    QAction* mate = menuAction(*_window, QStringLiteral("&Edit"), QStringLiteral("&Mate"));
+    QVERIFY(undo && tree && panel && mate);
+    openFixture();
+    QVERIFY(!mate->isEnabled()); // a file is not edited
+    {
+      QItemSelection rows; // the plate and the first pair
+      const QModelIndex fixtureRoot = tree->model()->index(0, 0);
+      rows.select(tree->model()->index(0, 0, fixtureRoot), tree->model()->index(1, 0, fixtureRoot));
+      tree->selectionModel()->select(rows, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    }
+    sc::app::ModelTab* assembly = _window->addSelectionToAssembly(nullptr);
+    QVERIFY(assembly != nullptr);
+    QVERIFY(mate->isEnabled());
+    const auto node = [assembly](const std::string& name) {
+      for (const sc::core::AssemblyNode& candidate : assembly->model()->nodes()) {
+        if (candidate.name == name) {
+          return candidate.id;
+        }
+      }
+      return sc::core::NoNode;
+    };
+    const std::string pairId = assembly->model()->pathId(node("Pin pair"));
+    const auto pairZ = [&] {
+      const auto& model = *assembly->model();
+      return model.node(model.nodeForPathId(pairId)).location.Transformation().TranslationPart().Z();
+    };
+    // Lift the pair off the plate first.
+    QVERIFY(assembly->editor()->transform({pairId}, [] {
+      gp_Trsf up;
+      up.SetTranslation(gp_Vec(0, 0, 50));
+      return up;
+    }()));
+    assembly->recordEdit(QStringLiteral("Lift"));
+    QCOMPARE(pairZ(), 60.0);
+
+    // A flat face of a part, facing 'normal', as the measure tool would pick it.
+    const auto faceFacing = [assembly](sc::core::NodeId part, const gp_Dir& normal) {
+      sc::core::Pick pick;
+      pick.part = part;
+      for (TopExp_Explorer face(assembly->model()->worldShape(part), TopAbs_FACE); face.More(); face.Next()) {
+        const auto plane = sc::core::measure::planeOfFace(face.Current());
+        if (plane && plane->Axis().Direction().Angle(normal) < 1e-9) {
+          pick.shape = face.Current();
+          pick.point = plane->Location();
+        }
+      }
+      return pick;
+    };
+    const sc::core::NodeId plate = node("Base plate");
+    const sc::core::NodeId pin = assembly->model()->node(node("Pin pair")).children.at(0);
+    const sc::core::Pick pinBottom = faceFacing(pin, gp::DZ().Reversed());
+    const sc::core::Pick plateTop = faceFacing(plate, gp::DZ());
+    QVERIFY(!pinBottom.shape.IsNull() && !plateTop.shape.IsNull());
+
+    mate->trigger();
+    QVERIFY(assembly->measureTool()->isCollecting());
+    _window->onMatePicked({plateTop, faceFacing(plate, gp::DZ().Reversed())}); // both on the plate
+    QCOMPARE(pairZ(), 60.0);
+    QVERIFY(assembly->measureTool()->isCollecting()); // still picking
+
+    // The pin's bottom onto the plate's top: the pair moves, back down onto the plate.
+    _window->onMatePicked({pinBottom, plateTop});
+    QVERIFY(!assembly->measureTool()->isCollecting());
+    QCOMPARE(pairZ(), 10.0);
+    QVERIFY(undo->text().contains(QStringLiteral("Mate Pin pair")));
+    auto* mateBox = panel->findChild<QGroupBox*>(QStringLiteral("placementMate"));
+    QVERIFY(mateBox != nullptr && mateBox->isVisibleTo(panel));
+
+    // An offset: the same mate, 5 mm apart, still one undo step.
+    auto* offset = panel->findChild<QDoubleSpinBox*>(QStringLiteral("placementMateOffset"));
+    offset->setValue(5.0);
+    Q_EMIT offset->editingFinished();
+    QCOMPARE(pairZ(), 15.0);
+    QVERIFY(mateBox->isVisibleTo(panel));
+    // Flip: the pin's bottom faces up, on the plate's top plane: the pins hang below it.
+    panel->findChild<QCheckBox*>(QStringLiteral("placementMateFlip"))->setChecked(true);
+    const auto& flipped = *assembly->model();
+    const gp_Dir pinAxis =
+        gp::DZ().Transformed(flipped.node(flipped.nodeForPathId(pairId)).location.Transformation());
+    QVERIFY(pinAxis.Angle(gp::DZ().Reversed()) < 1e-9);
+    undo->trigger();
+    QCOMPARE(pairZ(), 60.0); // back where it was before the mate
+    QVERIFY(undo->text().contains(QStringLiteral("Lift")));
+    QVERIFY(!mateBox->isVisibleTo(panel)); // the mate is no longer the last edit
   }
 
 private:

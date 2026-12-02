@@ -5,6 +5,7 @@
 #include <gp_Quaternion.hxx>
 #include <gp_Vec.hxx>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -102,6 +103,31 @@ PlacementPanel::PlacementPanel(QWidget* parent) : QWidget(parent) {
   relative->addWidget(_turnButton, 1, 4);
   connect(_turnButton, &QPushButton::clicked, this, &PlacementPanel::rotateBy);
   layout->addWidget(_relative);
+
+  _mate = new QGroupBox(tr("Mate"), this);
+  _mate->setObjectName(QStringLiteral("placementMate"));
+  auto* mate = new QFormLayout(_mate);
+  _mateOffset = lengthBox(QStringLiteral("placementMateOffset"));
+  _mateOffset->setToolTip(tr("Gap between the faces, or shift along the shared axis"));
+  mate->addRow(tr("Offset"), _mateOffset);
+  _mateFlip = new QCheckBox(tr("&Flip"), _mate);
+  _mateFlip->setObjectName(QStringLiteral("placementMateFlip"));
+  _mateFlip->setToolTip(tr("Faces facing the same way rather than each other; the axis reversed"));
+  mate->addRow(QString(), _mateFlip);
+  const auto changed = [this] {
+    core::MateOptions options;
+    options.offset = core::toMillimeters(_mateOffset->value(), _unit);
+    options.flip = _mateFlip->isChecked();
+    Q_EMIT mateChanged(options);
+  };
+  connect(_mateOffset, &QDoubleSpinBox::editingFinished, this, [this, changed] {
+    if (_mateOffset->property("shown").toDouble() != _mateOffset->value()) {
+      changed();
+    }
+  });
+  connect(_mateFlip, &QCheckBox::toggled, this, changed);
+  layout->addWidget(_mate);
+  _mate->hide();
   layout->addStretch(1);
 
   setUnit(core::LengthUnit::Millimeter, 3);
@@ -133,7 +159,8 @@ void PlacementPanel::setUnit(core::LengthUnit unit, int decimals) {
   _unit = unit;
   _decimals = decimals;
   const QString suffix = QLatin1Char(' ') + QString::fromUtf8(core::symbol(unit).data());
-  for (QDoubleSpinBox* box : {_position[0], _position[1], _position[2], _moveBy[0], _moveBy[1], _moveBy[2]}) {
+  for (QDoubleSpinBox* box :
+       {_position[0], _position[1], _position[2], _moveBy[0], _moveBy[1], _moveBy[2], _mateOffset}) {
     const QSignalBlocker blocker(box);
     box->setDecimals(decimals);
     box->setSuffix(suffix);
@@ -217,6 +244,18 @@ void PlacementPanel::applyTyped() {
   if (changed) {
     Q_EMIT placementRequested(local);
   }
+}
+
+void PlacementPanel::setMate(const std::optional<core::MateOptions>& options, core::MateKind kind) {
+  _mate->setVisible(options.has_value() && kind != core::MateKind::PointToPoint);
+  if (!options) {
+    return;
+  }
+  const QSignalBlocker offsetBlocker(_mateOffset);
+  const QSignalBlocker flipBlocker(_mateFlip);
+  _mateOffset->setValue(core::fromMillimeters(options->offset, _unit));
+  _mateOffset->setProperty("shown", _mateOffset->value()); // leaving the box unchanged is no edit
+  _mateFlip->setChecked(options->flip);
 }
 
 void PlacementPanel::moveBy() {

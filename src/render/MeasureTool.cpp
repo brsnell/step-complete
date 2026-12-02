@@ -82,10 +82,22 @@ std::vector<int> MeasureTool::selectionModesFor(core::MeasureMode mode) const {
   return SceneManager::subShapeModes(true, true, true);
 }
 
+int MeasureTool::requiredPicks() const {
+  return _collect > 0 ? _collect : _mode ? core::picksRequired(*_mode) : 0;
+}
+
+void MeasureTool::collectPicks(int count) {
+  setMode(std::nullopt);
+  setMode(core::MeasureMode::Distance); // vertices, edges and faces
+  _collect = count;
+  Q_EMIT pickProgress(0, requiredPicks());
+}
+
 void MeasureTool::setMode(std::optional<core::MeasureMode> mode) {
-  if (mode == _mode) {
+  if (mode == _mode && _collect == 0) {
     return;
   }
+  _collect = 0;
   clearPicks();
   _mode = mode;
   _updatingSelection = true;
@@ -94,7 +106,7 @@ void MeasureTool::setMode(std::optional<core::MeasureMode> mode) {
   _viewport->setAccumulatingSelection(mode.has_value());
   _viewport->setOverlayMarker(std::nullopt);
   _viewport->invalidateScene();
-  Q_EMIT pickProgress(0, mode ? core::picksRequired(*mode) : 0);
+  Q_EMIT pickProgress(0, requiredPicks());
 }
 
 void MeasureTool::reset() {
@@ -109,7 +121,7 @@ void MeasureTool::reset() {
     _updatingSelection = false;
   }
   if (_mode) {
-    Q_EMIT pickProgress(0, core::picksRequired(*_mode));
+    Q_EMIT pickProgress(0, requiredPicks());
   }
 }
 
@@ -121,6 +133,7 @@ std::optional<core::Pick> MeasureTool::makePick(const OccHandle<SelectMgr_Entity
   core::Pick pick;
   pick.shape = entity->worldShape;
   pick.owner = _scene->model()->displayPath(entity->part);
+  pick.part = entity->part;
 
   // The 3D point under the cursor when this owner was clicked; otherwise a
   // representative point of the entity.
@@ -232,7 +245,7 @@ void MeasureTool::onSelectionChanged() {
     _updatingSelection = false;
   }
 
-  const int required = core::picksRequired(*_mode);
+  const int required = requiredPicks();
   Q_EMIT pickProgress(static_cast<int>(_picks.size()), required);
   if (static_cast<int>(_picks.size()) >= required) {
     finish();
@@ -266,6 +279,15 @@ void MeasureTool::finish() {
     picks.push_back(pick.pick);
   }
   clearPicks();
+  if (_collect > 0) {
+    _updatingSelection = true;
+    _viewport->context()->ClearSelected(false);
+    _updatingSelection = false;
+    _viewport->invalidateScene();
+    Q_EMIT pickProgress(0, requiredPicks());
+    Q_EMIT picksCollected(picks);
+    return;
+  }
   const core::Measurement result =
       core::computeMeasurement(*_mode, picks, _options, _viewport->pixelsToModel(SnapPixels));
 
@@ -273,7 +295,7 @@ void MeasureTool::finish() {
   _viewport->context()->ClearSelected(false);
   _updatingSelection = false;
   _viewport->invalidateScene();
-  Q_EMIT pickProgress(0, core::picksRequired(*_mode));
+  Q_EMIT pickProgress(0, requiredPicks());
   Q_EMIT measured(result);
 }
 
@@ -358,7 +380,7 @@ void MeasureTool::dropSectionFacePicks() {
   }
   _capFaces.clear();
   if (_picks.size() != before && _mode) {
-    Q_EMIT pickProgress(static_cast<int>(_picks.size()), core::picksRequired(*_mode));
+    Q_EMIT pickProgress(static_cast<int>(_picks.size()), requiredPicks());
   }
 }
 

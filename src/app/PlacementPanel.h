@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Mate.h"
 #include "core/Units.h"
 #include "render/TrsfMetaType.h"
 
@@ -9,6 +10,9 @@
 #include <QString>
 #include <QWidget>
 
+#include <optional>
+
+class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QGroupBox;
@@ -44,6 +48,10 @@ public:
   void setUnit(core::LengthUnit unit, int decimals);
   bool showsWorld() const; // values relative to the world rather than the parent
 
+  // Right after a mate, its gap (or shift along the axis) and Flip, until the next edit
+  // (decision 8); nothing hides them. A point-to-point mate has neither.
+  void setMate(const std::optional<core::MateOptions>& options, core::MateKind kind);
+
   // Fixed-axis rotation angles (about X, then Y, then Z), in radians, and back.
   static gp_XYZ anglesOf(const gp_Trsf& placement);
   static gp_Trsf placementOf(const gp_XYZ& position, const gp_XYZ& angles);
@@ -53,6 +61,8 @@ Q_SIGNALS:
   void placementRequested(const gp_Trsf& local);
   // Move by or Rotate by: a world transform applied after the selected instances' placements.
   void moveRequested(const gp_Trsf& world);
+  // The last mate again, with these options.
+  void mateChanged(const core::MateOptions& options);
 
 private:
   void showValues();
@@ -78,6 +88,9 @@ private:
   QComboBox* _turnAxis = nullptr;
   QPushButton* _moveButton = nullptr;
   QPushButton* _turnButton = nullptr;
+  QGroupBox* _mate = nullptr;
+  QDoubleSpinBox* _mateOffset = nullptr;
+  QCheckBox* _mateFlip = nullptr;
 };
 
 } // namespace sc::app

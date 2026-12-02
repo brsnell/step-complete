@@ -50,6 +50,7 @@ struct Pick {
   // A section view's cut face (docs/designs/section-aware-measurement.md): reported as
   // "Section face" rather than by its surface type.
   bool sectionFace = false;
+  NodeId part = NoNode; // the part instance picked on (Mate moves its instance)
 };
 
 // Geometry that shows the work: drawn on top of the model.
