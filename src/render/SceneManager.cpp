@@ -143,12 +143,14 @@ SceneManager::~SceneManager() {
 }
 
 void SceneManager::clear() {
+  clearPreview();
   removeParts();
   _prototypes.clear();
   _index.reset();
 }
 
 void SceneManager::removeParts() {
+  clearPreview();
   clearIssue();
   for (const PartEntry& part : _parts) {
     if (!part.object.IsNull()) {
@@ -263,6 +265,37 @@ SceneManager::presentationsOf(const std::vector<core::NodeId>& nodes) const {
     }
   }
   return out;
+}
+
+void SceneManager::showPreview(const std::vector<core::NodeId>& nodes,
+                               const std::vector<gp_Trsf>& transforms) {
+  clearPreview();
+  if (!_index) {
+    return;
+  }
+  for (const core::NodeId id : expandToParts(nodes)) {
+    const PartEntry* part = entry(id);
+    if (part == nullptr || !part->visible || part->object.IsNull()) {
+      continue;
+    }
+    const OccHandle<XCAFPrs_AISObject> prototype = prototypeFor(_index->node(id));
+    for (const gp_Trsf& transform : transforms) {
+      OccHandle<AIS_ConnectedInteractive> copy = new AIS_ConnectedInteractive();
+      copy->Connect(prototype, transform * displayedPlacement(id));
+      // Wireframe, so the copies read as a preview rather than parts already there.
+      copy->SetDisplayMode(AIS_WireFrame);
+      copy->SetClipPlanes(_clipPlanes);
+      _context->Display(copy, AIS_WireFrame, -1, false); // shown, never picked
+      _preview.push_back(copy);
+    }
+  }
+}
+
+void SceneManager::clearPreview() {
+  for (const OccHandle<AIS_InteractiveObject>& copy : _preview) {
+    _context->Remove(copy, false);
+  }
+  _preview.clear();
 }
 
 void SceneManager::buildParts() {

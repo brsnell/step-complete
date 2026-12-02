@@ -63,6 +63,7 @@ Q_SIGNALS:
   void moveRequested(const gp_Trsf& world);
   // The last mate again, with these options.
   void mateChanged(const core::MateOptions& options);
+  void patternRequested(); // Pattern... (decision 14)
 
 private:
   void showValues();
@@ -88,6 +89,7 @@ private:
   QComboBox* _turnAxis = nullptr;
   QPushButton* _moveButton = nullptr;
   QPushButton* _turnButton = nullptr;
+  QPushButton* _patternButton = nullptr;
   QGroupBox* _mate = nullptr;
   QDoubleSpinBox* _mateOffset = nullptr;
   QCheckBox* _mateFlip = nullptr;

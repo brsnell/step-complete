@@ -11,6 +11,7 @@
 #include "core/Mate.h"
 #include "core/Measurement.h"
 #include "core/PartsList.h"
+#include "core/Pattern.h"
 #include "core/PmiModel.h"
 
 #include <QColor>
@@ -216,6 +217,10 @@ public:
   void ungroupSelected();
   bool renameSelected(const QString& name, bool definition);
   void makeSelectedUnique();
+  // Edit > Pattern (decision 14): copies of the selected instances; selects the copies. Public for
+  // tests; the menu opens the dialog (with a preview in the view) first.
+  bool patternSelected(const core::PatternSpec& spec);
+  void patternSelectedDialog();
   // Rows dropped on an assembly row in the current assembly's tree: moved into it.
   void moveIntoSubAssembly(const std::vector<core::NodeId>& nodes, core::NodeId target);
   // Mate's two picks, as the measure tool collected them (public for tests).
@@ -511,6 +516,7 @@ private:
   QAction* _renameAction = nullptr;
   QAction* _renameDefinitionAction = nullptr;
   QAction* _makeUniqueAction = nullptr;
+  QAction* _patternAction = nullptr;
   QString nextGroupName() const;
   void renameSelectedDialog(bool definition);
   // The last mate, while it is the last edit: the Placement panel offers its offset and Flip.

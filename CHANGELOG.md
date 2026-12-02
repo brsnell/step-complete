@@ -29,6 +29,8 @@ tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
     Rename Definition, and dragging rows onto a sub-assembly in the Assembly tree. Make Unique gives
     one copy of a shared sub-assembly its own definition, so editing inside it leaves the other
     copies alone.
+  - **Patterns:** Edit > Pattern copies the selected instances in a row, a grid, or around an
+    axis (the whole circle or a set angle), with a preview in the view before OK.
   - **Saving:** File > Save (`Ctrl+S`) and Save As (`Ctrl+Shift+S`) write a STEP file in
     millimetres or inches. Names, colors, layers and materials are kept; PMI is not copied.
     An assembly holding a part from a mesh file (STL, OBJ, glTF) is saved as AP242, which older

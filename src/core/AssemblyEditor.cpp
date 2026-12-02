@@ -624,6 +624,35 @@ bool AssemblyEditor::rename(const std::string& pathId, const std::string& name, 
   });
 }
 
+std::vector<std::string> AssemblyEditor::pattern(const std::vector<std::string>& pathIds,
+                                                 const PatternSpec& spec) {
+  const std::vector<NodeId> instances = editableInstances(pathIds);
+  const std::vector<gp_Trsf> transforms = patternTransforms(spec);
+  if (instances.empty() || transforms.empty() ||
+      instances.size() * transforms.size() > static_cast<size_t>(MaxPatternCopies)) {
+    return {};
+  }
+  std::vector<std::string> created;
+  edit(EditKind::Structure, [&] {
+    VisMaterialMap visMaterials;
+    for (const gp_Trsf& world : transforms) {
+      for (const NodeId id : instances) {
+        const AssemblyNode& node = _live->node(id);
+        const AssemblyNode& parent = _live->node(node.parent);
+        // The copy's world placement is world · W, so its local one is P⁻¹ · world · W.
+        const gp_Trsf local =
+            parent.location.Transformation().Inverted() * world * node.location.Transformation();
+        const TDF_Label copy =
+            _shapes->AddComponent(parent.prototypeLabel, node.prototypeLabel, TopLoc_Location(local));
+        copyMetaData(node.instanceLabel, copy, visMaterials);
+        created.push_back(_live->pathId(parent.id) + '/' + entryOf(copy));
+      }
+    }
+    return true;
+  });
+  return created;
+}
+
 std::string AssemblyEditor::makeUnique(const std::string& pathId) {
   const std::vector<NodeId> instances = editableInstances({pathId});
   if (instances.empty() || _live->node(instances.front()).kind != NodeKind::Assembly) {

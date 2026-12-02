@@ -2462,6 +2462,31 @@ private Q_SLOTS:
     QCOMPARE(rootRows(), 3);
   }
 
+  // docs/designs/assembly-editor.md, Phase 6: pattern copies, one undo step, the copies selected.
+  void patternsCopyTheSelectedInstances() {
+    auto* undo = _window->findChild<QAction*>(QStringLiteral("undoAction"));
+    auto* tree = _window->findChild<QTreeView*>(QStringLiteral("assemblyTreeView"));
+    QAction* pattern = menuAction(*_window, QStringLiteral("&Edit"), QStringLiteral("&Pattern..."));
+    QVERIFY(undo && tree && pattern);
+    openFixture();
+    QVERIFY(!pattern->isEnabled());
+    tree->selectionModel()->select(tree->model()->index(1, 0, tree->model()->index(0, 0)), // the first pair
+                                   QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    sc::app::ModelTab* assembly = _window->addSelectionToAssembly(nullptr);
+    QVERIFY(assembly != nullptr);
+    QVERIFY(pattern->isEnabled()); // the pair is selected
+    sc::core::PatternSpec spec;
+    spec.direction = gp::DY();
+    spec.count = 4;
+    spec.spacing = 30.0;
+    QVERIFY(_window->patternSelected(spec));
+    QCOMPARE(assembly->model()->partInstances().size(), size_t(8));
+    QCOMPARE(tree->selectionModel()->selectedRows().size(), 3); // the copies
+    QVERIFY(undo->text().contains(QStringLiteral("Pattern 3 copies")));
+    undo->trigger();
+    QCOMPARE(assembly->model()->partInstances().size(), size_t(2));
+  }
+
 private:
   // The current tab's measure tool: each open file has its own.
   MeasureTool* tool() const { return _window->currentTab()->measureTool(); }

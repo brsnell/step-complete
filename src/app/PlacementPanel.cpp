@@ -102,6 +102,11 @@ PlacementPanel::PlacementPanel(QWidget* parent) : QWidget(parent) {
   _turnButton->setObjectName(QStringLiteral("placementTurnButton"));
   relative->addWidget(_turnButton, 1, 4);
   connect(_turnButton, &QPushButton::clicked, this, &PlacementPanel::rotateBy);
+  _patternButton = new QPushButton(tr("&Pattern..."), _relative);
+  _patternButton->setObjectName(QStringLiteral("placementPatternButton"));
+  _patternButton->setToolTip(tr("Copies in a row, a grid or around an axis"));
+  relative->addWidget(_patternButton, 2, 4);
+  connect(_patternButton, &QPushButton::clicked, this, &PlacementPanel::patternRequested);
   layout->addWidget(_relative);
 
   _mate = new QGroupBox(tr("Mate"), this);
