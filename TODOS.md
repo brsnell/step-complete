@@ -2,7 +2,7 @@
 
 State as of 2026-11-16. M0–M4 are done and M5 (ship v1.0) is mostly done; see [docs/PLAN.md](docs/PLAN.md) §7. Packaging, the release workflow, file associations, the open-file cache and the user guide are on `main`. The Windows packages passed a hands-on test on real hardware (2026-11-16). v1.0.0 ships for Windows and Linux only; the release workflow builds the macOS DMGs but does not publish them until the hands-on macOS check below passes.
 
-Update 2026-11-26: v1.1 (M6), v1.2 (M7), v1.3 (M8, markup), v1.4 (M9, exploded view and crash reports) v1.5 (M10, part colors) v1.6 (M11, measuring with section views), v1.7 (M12, several files in tabs) and v1.8 (M13, side-by-side views) shipped (the v1.2 milestone was drafted as "v2"; it shipped as 1.2 because it only adds to the viewer). See [docs/PLAN.md](docs/PLAN.md) §7a. Every open item under Release and Viewport is blocked on hardware or a cost decision. Each item gets a design in `docs/designs/` before work starts.
+Update 2026-11-26: v1.1 (M6), v1.2 (M7), v1.3 (M8, markup), v1.4 (M9, exploded view and crash reports) v1.5 (M10, part colors) v1.6 (M11, measuring with section views), v1.7 (M12, several files in tabs), v1.8 (M13, side-by-side views) and v2.0 (M14, the assembly editor) shipped (the v1.2 milestone was drafted as "v2"; it shipped as 1.2 because it only adds to the viewer). See [docs/PLAN.md](docs/PLAN.md) §7a. Every open item under Release and Viewport is blocked on hardware or a cost decision. Each item gets a design in `docs/designs/` before work starts.
 
 ## Release
 
@@ -118,6 +118,12 @@ Shipped as v1.8.0 on 2026-12-01 with two files side by side and linked cameras
 view between panes on Windows and macOS (CI runs the render tests on Linux only), and two views
 redrawing on the reference machine (with the performance check under Release).
 
+## v2.0 (M14)
+
+Shipped as v2.0.0 on 2026-12-02 with the assembly editor ([design](docs/designs/assembly-editor.md)),
+see `CHANGELOG.md`. Still to check by hand: the placement handles, Mate and dragging between panes on
+Windows with a real GPU, and on macOS with the package test (CI runs the render tests on Linux only).
+
 ## Crash reporting follow-ups
 
 ### Debug info for the Linux and macOS packages
@@ -192,7 +198,7 @@ what the tabs work must keep possible for each.
 
 **Why:** Users want to lay out assemblies from existing parts without a full CAD package.
 
-**Update 2026-12-01:** design approved ([assembly-editor.md](docs/designs/assembly-editor.md)), to ship as v2.0.0. Scope: new assemblies only, numeric, gizmo and mate placement, sub-assemblies, undo, patterns. All seven phases are built (2026-12-02), for v2.0.0 (M14, not released yet). Still to do: try it by hand on Windows with a real GPU (the placement handles and dragging between panes) and on macOS with the package test. Left for later, each when users ask: editing an opened file in place, persistent mates, autosave and recovery, AP242 output with PMI, reordering rows by drag, and pattern or mate axes taken from a picked edge or face.
+**Update 2026-12-01:** design approved ([assembly-editor.md](docs/designs/assembly-editor.md)), to ship as v2.0.0. Scope: new assemblies only, numeric, gizmo and mate placement, sub-assemblies, undo, patterns. Shipped in v2.0.0 (M14, 2026-12-02). Still to do: the hands-on checks listed under v2.0 (M14) above. Left for later, each when users ask: editing an opened file in place, persistent mates, autosave and recovery, AP242 output with PMI, reordering rows by drag, and pattern or mate axes taken from a picked edge or face.
 
 **Context:** Turns the viewer into an editor: untitled and modified tabs, save prompts, and a scene and assembly index that change after load. Largest of these; needs its own design. Saving STEP must not hand OCCT a hidden component instance: `STEPCAFControl_Writer` crashes in `writeColors` on one (OCCT 7.6 and still 8.0.1, checked 2026-12-01; see `tests/support/TestModels.h`).
 
