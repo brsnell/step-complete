@@ -60,6 +60,12 @@ public:
   // The presentations drawing the visible parts below 'nodes' (for the placement gizmo, which
   // moves them while it is dragged).
   std::vector<OccHandle<AIS_InteractiveObject>> presentationsOf(const std::vector<core::NodeId>& nodes) const;
+  // Copies of the visible parts below 'nodes', each set moved by one of 'transforms' (world,
+  // applied after the parts' placement): a pattern's preview (docs/designs/assembly-editor.md,
+  // decision 14). Not pickable. Empty transforms, clearPreview or a new model remove it.
+  void showPreview(const std::vector<core::NodeId>& nodes, const std::vector<gp_Trsf>& transforms);
+  void clearPreview();
+  int previewCount() const { return static_cast<int>(_preview.size()); }
   void clear();
   const std::shared_ptr<const core::AssemblyIndex>& model() const { return _index; }
 
@@ -188,8 +194,9 @@ private:
   DisplayStyle _style = DisplayStyle::ShadedWithEdges;
   std::vector<int> _selectionModes;
   OccHandle<Graphic3d_SequenceOfHClipPlane> _clipPlanes;
-  OccHandle<AIS_InteractiveObject> _issue; // the geometry check's red highlight
-  std::vector<gp_Vec> _offsets;            // exploded view, by NodeId
+  OccHandle<AIS_InteractiveObject> _issue;                // the geometry check's red highlight
+  std::vector<gp_Vec> _offsets;                           // exploded view, by NodeId
+  std::vector<OccHandle<AIS_InteractiveObject>> _preview; // showPreview's copies
 };
 
 } // namespace sc::render

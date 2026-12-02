@@ -22,6 +22,7 @@ int runMarkupPanelTests(int argc, char** argv);
 int runCrashReportsTests(int argc, char** argv);
 int runExplodePanelTests(int argc, char** argv);
 int runPlacementPanelTests(int argc, char** argv);
+int runPatternDialogTests(int argc, char** argv);
 
 int main(int argc, char** argv) {
   // Keep a failure readable in CI logs. Unbuffered output survives a crash or abort (on Windows a
@@ -51,5 +52,6 @@ int main(int argc, char** argv) {
   failures += runCrashReportsTests(argc, argv);
   failures += runExplodePanelTests(argc, argv);
   failures += runPlacementPanelTests(argc, argv);
+  failures += runPatternDialogTests(argc, argv);
   return failures == 0 ? 0 : 1;
 }

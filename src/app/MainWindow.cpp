@@ -23,6 +23,7 @@
 #include "app/MaterialDialog.h"
 #include "app/MeasurementsPanel.h"
 #include "app/PartsListDialog.h"
+#include "app/PatternDialog.h"
 #include "app/PlacementPanel.h"
 #include "app/PmiPanel.h"
 #include "app/PreferencesDialog.h"
@@ -1168,6 +1169,7 @@ void MainWindow::createDocks() {
   connect(_placementPanel, &PlacementPanel::placementRequested, this, &MainWindow::placeSelectedInstance);
   connect(_placementPanel, &PlacementPanel::moveRequested, this, &MainWindow::moveSelectedInstances);
   connect(_placementPanel, &PlacementPanel::mateChanged, this, &MainWindow::adjustMate);
+  connect(_placementPanel, &PlacementPanel::patternRequested, this, &MainWindow::patternSelectedDialog);
 
   _markupPanel = new MarkupPanel(this);
   _markupDock = new QDockWidget(tr("Markup"), this);
@@ -1308,6 +1310,8 @@ void MainWindow::createActions() {
       tr("Give this sub-assembly a definition of its own, so editing inside it leaves its copies alone"));
   editMenu->addSeparator();
   _mateAction = editMenu->addAction(tr("&Mate"), this, &MainWindow::startMate);
+  _patternAction = editMenu->addAction(tr("&Pattern..."), this, &MainWindow::patternSelectedDialog);
+  _patternAction->setStatusTip(tr("Copy the selected instances in a row, a grid or around an axis"));
   _mateAction->setShortcut(Qt::Key_J); // M is Measure > Entity Info
   _mateAction->setStatusTip(tr("Move a part so that a face, axis or point of it meets one of another part"));
   editMenu->addSeparator();
@@ -2453,6 +2457,7 @@ void MainWindow::updateActions() {
       _ungroupAction->setEnabled(editable && oneAssembly);
       _renameAction->setEnabled(editable && nodes.size() == 1);
       _renameDefinitionAction->setEnabled(editable && instances.size() == 1);
+      _patternAction->setEnabled(editable && !instances.empty());
       _makeUniqueAction->setEnabled(editable && oneAssembly && index->instanceCount(instances.front()) > 1);
     }
     _mateAction->setEnabled(editable && hasModel && _tab->scene()->model()->partInstances().size() >= 2 &&
@@ -3049,6 +3054,7 @@ void MainWindow::showContextMenu(QWidget* source, const QPoint& pos) {
     menu.addAction(_renameAction);
     menu.addAction(_renameDefinitionAction);
     menu.addAction(_makeUniqueAction);
+    menu.addAction(_patternAction);
   }
   menu.exec(source->mapToGlobal(pos));
 }
@@ -5053,6 +5059,42 @@ void MainWindow::moveIntoSubAssembly(const std::vector<core::NodeId>& nodes, cor
   }
   _tab->recordEdit(tr("Move into %1").arg(QString::fromStdString(index->node(target).name)));
   selectPathIds(moved);
+}
+
+void MainWindow::patternSelectedDialog() {
+  const std::vector<core::NodeId> nodes = selectedInstances();
+  if (nodes.empty() || _tab->isExploded()) {
+    return;
+  }
+  ModelTab* tab = _tab;
+  PatternDialog dialog(static_cast<int>(nodes.size()), _placementPanel->target().centre,
+                       _measureOptions.lengthUnit, _measureOptions.decimals, this);
+  const auto preview = [&dialog, tab, &nodes] {
+    tab->scene()->showPreview(nodes, core::patternTransforms(dialog.spec()));
+    tab->viewport()->invalidateScene();
+  };
+  connect(&dialog, &PatternDialog::specChanged, this, preview);
+  preview();
+  const bool accepted = dialog.exec() == QDialog::Accepted;
+  tab->scene()->clearPreview();
+  tab->viewport()->invalidateScene();
+  if (accepted && tab == _tab) {
+    patternSelected(dialog.spec());
+  }
+}
+
+bool MainWindow::patternSelected(const core::PatternSpec& spec) {
+  const std::vector<core::NodeId> nodes = selectedInstances();
+  if (nodes.empty() || _tab->isExploded()) {
+    return false;
+  }
+  const std::vector<std::string> copies = _tab->editor()->pattern(pathIdsOf(nodes), spec);
+  if (copies.empty()) {
+    return false;
+  }
+  _tab->recordEdit(tr("Pattern %n copies", nullptr, static_cast<int>(copies.size())));
+  selectPathIds(copies);
+  return true;
 }
 
 } // namespace sc::app

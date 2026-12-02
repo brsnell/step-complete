@@ -730,6 +730,27 @@ TEST(AssemblyEditor, MakeUniqueStopsSharingTheSubAssembly) {
   EXPECT_TRUE(editor.makeUnique(pin).empty()); // a part
 }
 
+TEST(AssemblyEditor, PatternAddsCopiesAsOneStep) {
+  Source source;
+  core::AssemblyEditor editor("Assembly 1");
+  const auto pair = editor.add(source.index, {source.firstPair}, editor.rootPathId());
+  core::PatternSpec spec;
+  spec.kind = core::PatternSpec::Kind::Circular;
+  spec.axis = gp_Ax1(gp_Pnt(0, 0, 0), gp::DZ());
+  spec.count = 4;
+  const auto copies = editor.pattern(pair, spec);
+  ASSERT_EQ(copies.size(), 3U);
+  const auto& snapshot = *editor.snapshot();
+  EXPECT_EQ(snapshot.partInstances().size(), 8U);
+  EXPECT_EQ(snapshot.uniquePartCount(), 1);
+  expectNear(worldOrigin(snapshot, snapshot.nodeForPathId(copies[0])), gp_XYZ(-10, 10, 10)); // a quarter turn
+  EXPECT_EQ(snapshot.node(snapshot.nodeForPathId(copies[0])).name, "Pin pair");
+  ASSERT_TRUE(editor.undo());
+  EXPECT_EQ(editor.snapshot()->partInstances().size(), 2U);
+  spec.count = 1;
+  EXPECT_TRUE(editor.pattern(pair, spec).empty());
+}
+
 TEST(AssemblyIndex, PlacementsOnlyFromTheSameStructure) {
   const core::AssemblyIndex fixture(test::buildFixtureAssembly(false));
   const core::AssemblyIndex other(test::buildFixtureAssembly(true));

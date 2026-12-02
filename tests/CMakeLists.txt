@@ -38,6 +38,7 @@ add_executable(sc_core_tests
   core/test_explode_layout.cpp
   core/test_assembly_editor.cpp
   core/test_mate.cpp
+  core/test_pattern.cpp
 )
 target_link_libraries(sc_core_tests PRIVATE sc::core sc_test_support ZLIB::ZLIB GTest::gtest_main)
 sc_target_defaults(sc_core_tests)
@@ -94,6 +95,7 @@ add_executable(sc_app_tests
   app/test_crash_reports.cpp
   app/test_explode_panel.cpp
   app/test_placement_panel.cpp
+  app/test_pattern_dialog.cpp
 )
 target_link_libraries(sc_app_tests PRIVATE sc::app sc_test_support Qt6::Test)
 sc_target_defaults(sc_app_tests)

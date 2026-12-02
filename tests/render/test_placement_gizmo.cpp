@@ -167,6 +167,26 @@ private Q_SLOTS:
     QVERIFY(offset.IsEqual(moved, 1e-9, 1e-9));
   }
 
+  void aPatternPreviewShowsCopiesUntilCleared() {
+    const NodeId plate = findNode(*_index, "Base plate");
+    gp_Trsf right;
+    right.SetTranslation(gp_Vec(120, 0, 0));
+    gp_Trsf further;
+    further.SetTranslation(gp_Vec(240, 0, 0));
+    _scene->showPreview({plate}, {right, further});
+    QCOMPARE(_scene->previewCount(), 2);
+    _viewport->fitAll();
+    _viewport->invalidateScene();
+    sc::test::dumpImage(_viewport->grabFramebuffer(), "pattern_preview");
+    _scene->showPreview({_index->roots().front()}, {right}); // every visible part, once
+    QCOMPARE(_scene->previewCount(), static_cast<int>(_index->partInstances().size()));
+    _scene->clearPreview();
+    QCOMPARE(_scene->previewCount(), 0);
+    _scene->showPreview({plate}, {right});
+    _scene->setModel(_index); // a new model drops the preview
+    QCOMPARE(_scene->previewCount(), 0);
+  }
+
   void nothingToMoveHidesTheHandles() {
     _gizmo->attach(_scene->presentationsOf({findNode(*_index, "Base plate")}), gp_Pnt());
     QVERIFY(_gizmo->isShown());

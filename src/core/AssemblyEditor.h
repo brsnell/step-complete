@@ -2,6 +2,7 @@
 
 #include "core/AssemblyIndex.h"
 #include "core/Document.h"
+#include "core/Pattern.h"
 #include "core/StepImporter.h"
 #include "core/Units.h"
 
@@ -94,6 +95,9 @@ public:
     Definition, // the product name every instance of it shares
   };
   bool rename(const std::string& pathId, const std::string& name, RenameTarget target);
+  // Pattern copies of each instance under its own parent (decision 14), one undo step. Returns
+  // the copies' ids; empty when the spec makes none.
+  std::vector<std::string> pattern(const std::vector<std::string>& pathIds, const PatternSpec& spec);
   // Gives a sub-assembly instance a definition of its own (decision 6): its sub-assembly levels
   // are copied, its parts stay shared. Returns its new id; empty for a part or the root.
   std::string makeUnique(const std::string& pathId);

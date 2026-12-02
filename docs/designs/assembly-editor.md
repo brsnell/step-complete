@@ -1,6 +1,6 @@
 # Assembly editor
 
-Status: APPROVED (2026-12-01); Phases 1 to 5 built
+Status: APPROVED (2026-12-01); Phases 1 to 6 built
 
 ## What
 
@@ -385,9 +385,26 @@ Tests: 6 core tests (`GroupAndUngroupKeepWorldPlacements`, `AnUngroupedGroupsCol
 `RenameTheInstanceOrTheDefinition`, `MakeUniqueStopsSharingTheSubAssembly`) and
 `subAssembliesAreGroupedRenamedMovedAndMadeUnique` (`app.main_window`).
 
-### Phase 6
+### Phase 6: patterns (done 2026-12-02)
 
-- **Phase 6:** patterns (`core/Pattern`, the dialog with its preview).
+- `core/Pattern.{h,cpp}`: `patternTransforms(PatternSpec)`, one world transform per copy (the
+  original excluded): linear along an axis, with an optional second axis for a grid; circular
+  about an axis, spread round the whole circle or over a total angle (first and last copies at
+  its ends). At most 1,000 copies. `AssemblyEditor::pattern` adds the copies of every selected
+  instance under its own parent, one undo step.
+- Edit > **Pattern...** (also on the Placement panel and the right-click menus) opens
+  `PatternDialog`: the kind, axes (X, Y or Z; circular through the selection's middle or the
+  origin), counts, spacings or angle, and how many instances it will add; OK is offered only
+  when it adds some. While it is open the view previews the copies
+  (`SceneManager::showPreview`: connected copies of the parts, in wireframe so they read as a
+  preview, not pickable). The copies are selected afterwards.
+- **Not built:** a direction or axis taken from a picked edge, face or cylinder (decision 14);
+  X, Y and Z through the selection's middle cover the common cases, and the Placement panel can
+  turn the result.
+
+Tests: `Pattern.*` (4, `core`), `AssemblyEditor.PatternAddsCopiesAsOneStep`, `PatternDialogTest`
+(`app.pmi_panel`), `aPatternPreviewShowsCopiesUntilCleared` (`render.viewport_smoke`) and
+`patternsCopyTheSelectedInstances` (`app.main_window`).
 
 ### Phase 7: docs
 

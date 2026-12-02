@@ -32,6 +32,8 @@ add_library(sc_app STATIC
   SaveJob.cpp
   PlacementPanel.h
   PlacementPanel.cpp
+  PatternDialog.h
+  PatternDialog.cpp
   ClashDialog.h
   ClashDialog.cpp
   ClashJob.h
