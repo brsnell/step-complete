@@ -57,7 +57,8 @@ fi
 plugins="$app/Contents/PlugIns"
 find "$plugins/imageformats" -type f ! -name 'libqjpeg*' -delete 2>/dev/null || true
 rm -rf "$plugins/iconengines" "$plugins/virtualkeyboard" "$plugins/platforminputcontexts"
-for fw in QtSvg QtPdf QtVirtualKeyboard QtQuick QtQml QtQmlModels QtNetwork; do
+# QtNetwork stays: the single-instance socket (docs/designs/single-instance.md).
+for fw in QtSvg QtPdf QtVirtualKeyboard QtQuick QtQml QtQmlModels; do
   rm -rf "$app/Contents/Frameworks/$fw.framework"
 done
 

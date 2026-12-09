@@ -38,7 +38,7 @@ include(CompilerSettings)
 # ---------------------------------------------------------------------------
 # Qt: 6.8 LTS is what we ship (it still supports macOS 12). 6.4 is accepted so
 # developers can build against distro packages (e.g. Ubuntu 24.04).
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGLWidgets)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGLWidgets Network)
 qt_standard_project_setup()
 
 # OCCT 8.0 or newer (cmake/OcctToolkits.cmake checks the version); 8.0.1 is what we ship.

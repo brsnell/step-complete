@@ -28,7 +28,7 @@
           "name": "qtbase",
           "default-features": false,
           "features": [
-            "gui", "widgets", "opengl", "testlib", "concurrent", "thread",
+            "gui", "widgets", "opengl", "network", "testlib", "concurrent", "thread",
             "freetype", "harfbuzz", "png", "pcre2", "doubleconversion",
             { "name": "fontconfig", "platform": "linux" },
             { "name": "xcb", "platform": "linux" },

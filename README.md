@@ -152,7 +152,7 @@ A run that is not for a `v*` tag only uploads the packages. It does not publish 
 | Pan | Middle drag, or Shift + left drag |
 | Zoom | Wheel (zooms at the cursor), or Ctrl + left drag |
 | Select | Left click (Shift + click to add) |
-| Open files | `Ctrl+O`, drag and drop, or `StepComplete file.step other.stp`; each opens in a tab |
+| Open files | `Ctrl+O`, drag and drop, double-click in the file manager, or `StepComplete file.step other.stp`; each opens in a tab of the running window (`--new-instance` starts another) |
 | Next / previous file | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Two files side by side | `Ctrl+\` (View > Split Right; again to unsplit), `F6` other side, `Ctrl+Shift+L` link cameras |
 | Close file / all files | `Ctrl+W` (or the tab's ×, or a middle click) / `Ctrl+Shift+W` |

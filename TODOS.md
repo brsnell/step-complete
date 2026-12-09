@@ -56,6 +56,20 @@ Update 2026-11-26: v1.1 (M6), v1.2 (M7), v1.3 (M8, markup), v1.4 (M9, exploded v
 **Priority:** P2
 **Depends on:** Manual macOS package test.
 
+## Single instance
+
+### Hands-on check of single instance on Windows and macOS
+
+**What:** On real Windows and macOS machines, with the app closed and with it running (also minimised): double-click a STEP file, select several and press Enter, use "Open with", drop a file on the desktop icon, and run `StepComplete --new-instance`. Each file should open in a tab of the one window, and the window should come to the front.
+
+**Why:** [The design](docs/designs/single-instance.md) is covered by `app.single_instance` and was run end to end on Linux (Xvfb), but bringing a window forward from another process depends on each platform's focus rules (`AllowSetForegroundWindow` on Windows), which CI cannot show.
+
+**Context:** Implemented on `feature/single-instance` (2026-12-09). The Windows installer keeps its `"%1"` verbs: Explorer starts one process per selected file, and the claim lock makes all but one forward. The packages now ship Qt Network (the AppImage and DMG used to prune it).
+
+**Effort:** S
+**Priority:** P1
+**Depends on:** A Windows machine (and a Mac for the macOS half).
+
 ## v1.1 (M6)
 
 Shipped as v1.1.0 on 2026-11-22 (see `CHANGELOG.md`).

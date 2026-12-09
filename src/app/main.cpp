@@ -1,6 +1,7 @@
 #include "app/CrashHandler.h"
 #include "app/CrashReports.h"
 #include "app/MainWindow.h"
+#include "app/SingleInstance.h"
 
 #include "core/Version.h"
 #include "render/OcctViewport.h"
@@ -19,17 +20,28 @@
 
 namespace {
 
-// Finder (and "Open With" on macOS) delivers documents as QFileOpenEvent instead of argv.
-// Events can arrive before the main window exists, so they are queued until a handler is set.
+// Files to open from outside the window: Finder (and "Open With" on macOS) delivers documents as
+// QFileOpenEvent, and later launches forward theirs through SingleInstance. Both can arrive before
+// the main window exists, so they are queued until a handler is set. An empty list asks for the
+// window to come forward only.
 class StepApplication : public QApplication {
 public:
   using QApplication::QApplication;
 
-  void setOpenHandler(std::function<void(const QString&)> handler) {
+  void setOpenHandler(std::function<void(const QStringList&)> handler) {
     _handler = std::move(handler);
-    const QStringList queued = std::exchange(_queued, {});
-    for (const QString& path : queued) {
-      _handler(path);
+    if (_hasQueued) {
+      _hasQueued = false;
+      _handler(std::exchange(_queued, {}));
+    }
+  }
+
+  void deliver(const QStringList& paths) {
+    if (_handler) {
+      _handler(paths);
+    } else {
+      _queued += paths;
+      _hasQueued = true;
     }
   }
 
@@ -38,11 +50,7 @@ protected:
     if (event->type() == QEvent::FileOpen) {
       const QString path = static_cast<QFileOpenEvent*>(event)->file();
       if (!path.isEmpty()) {
-        if (_handler) {
-          _handler(path);
-        } else {
-          _queued.append(path);
-        }
+        deliver({path});
       }
       return true;
     }
@@ -50,9 +58,33 @@ protected:
   }
 
 private:
-  std::function<void(const QString&)> _handler;
+  std::function<void(const QStringList&)> _handler;
   QStringList _queued;
+  bool _hasQueued = false;
 };
+
+void bringToFront(QWidget& window) {
+  if (window.isMinimized()) {
+    window.setWindowState((window.windowState() & ~Qt::WindowMinimized) | Qt::WindowActive);
+  }
+  window.show();
+  window.raise();
+  window.activateWindow();
+  QApplication::alert(&window); // flashes the taskbar entry where the window manager refuses focus
+}
+
+// Opens files from another launch in tabs and brings the window forward. A modal dialog
+// (Preferences, a crash report) holds them back until it closes.
+void openFromOutside(sc::app::MainWindow& window, const QStringList& paths) {
+  if (QApplication::activeModalWidget() != nullptr) {
+    QTimer::singleShot(300, &window, [&window, paths] { openFromOutside(window, paths); });
+    return;
+  }
+  for (const QString& path : paths) {
+    window.openFileWhenReady(path); // each in its own tab
+  }
+  bringToFront(window);
+}
 
 QIcon loadAppIcon() {
   QIcon icon;
@@ -118,11 +150,24 @@ int main(int argc, char** argv) {
   parser.addVersionOption();
   parser.addOption({QStringLiteral("software-gl"),
                     QStringLiteral("Use software OpenGL rendering (Linux; for old or broken GPU drivers).")});
+  parser.addOption({QStringLiteral("new-instance"),
+                    QStringLiteral("Open a new window instead of handing the files to the running one.")});
   parser.addOption({QStringLiteral("no-crash-handler"),
                     QStringLiteral("Do not write crash reports (for debuggers and sanitizers).")});
   parser.addPositionalArgument(QStringLiteral("files"), QStringLiteral("Model files to open, each in a tab."),
                                QStringLiteral("[files...]"));
   parser.process(app);
+
+  // One running copy per user (docs/designs/single-instance.md): hand the files to it and exit,
+  // before the crash handler, the window or any OpenGL context exists.
+  sc::app::SingleInstance instance(sc::app::SingleInstance::defaultServerName());
+  if (!parser.isSet(QStringLiteral("new-instance"))) {
+    QObject::connect(&instance, &sc::app::SingleInstance::filesReceived, &app,
+                     [&app](const QStringList& paths) { app.deliver(paths); });
+    if (instance.start(parser.positionalArguments()) == sc::app::SingleInstance::Role::Forwarded) {
+      return 0;
+    }
+  }
 
   // Crash reports (docs/designs/crash-reporting.md): written locally, shown on the next start.
   sc::app::CrashReports crashes(sc::app::CrashReports::defaultFolder());
@@ -146,7 +191,7 @@ int main(int argc, char** argv) {
   for (const QString& path : parser.positionalArguments()) {
     window.openFileWhenReady(path); // each in its own tab
   }
-  // Also flushes file-open events that arrived while the window was being created.
-  app.setOpenHandler([&window](const QString& path) { window.openFileWhenReady(path); });
+  // Also flushes files that arrived while the window was being created.
+  app.setOpenHandler([&window](const QStringList& paths) { openFromOutside(window, paths); });
   return QApplication::exec();
 }

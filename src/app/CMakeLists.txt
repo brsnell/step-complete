@@ -78,10 +78,12 @@ add_library(sc_app STATIC
   CrashHandler.cpp
   CrashReports.h
   CrashReports.cpp
+  SingleInstance.h
+  SingleInstance.cpp
 )
 add_library(sc::app ALIAS sc_app)
 
-target_link_libraries(sc_app PUBLIC sc::render sc::core Qt6::Widgets)
+target_link_libraries(sc_app PUBLIC sc::render sc::core Qt6::Widgets Qt6::Network)
 sc_target_defaults(sc_app)
 
 # --- Application executable and its platform packaging bits -----------------

@@ -3,6 +3,16 @@
 All notable changes to STEP Complete. The version lives in `VERSION`; a release is the
 tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
 
+## [Unreleased]
+
+### Changed
+- **One window:** opening a file from the file manager (double-click, a multi-selection, "Open
+  with") or the command line while STEP Complete is running now opens it in a new tab of the
+  running window and brings that window to the front, instead of starting another copy. Windows
+  and Linux started a new window every time; macOS already behaved this way.
+  `StepComplete --new-instance` starts a separate window anyway.
+  [Design](docs/designs/single-instance.md).
+
 ## [2.0.0] - 2026-12-01
 
 Windows installer and portable zip, Linux AppImage, and the Windows debug symbols. The macOS DMGs

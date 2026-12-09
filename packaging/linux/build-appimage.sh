@@ -75,7 +75,8 @@ if [ -d "$appdir/usr/plugins" ]; then
   done
   find "$appdir/usr/plugins/imageformats" -type f ! -name 'libqjpeg.so' -delete 2>/dev/null || true
 fi
-rm -f "$appdir"/usr/lib/libQt6Svg*.so* "$appdir"/usr/lib/libQt6Network*.so* \
+# Keep libQt6Network: the single-instance socket (docs/designs/single-instance.md).
+rm -f "$appdir"/usr/lib/libQt6Svg*.so* \
       "$appdir"/usr/lib/libQt6Qml*.so* "$appdir"/usr/lib/libQt6Quick*.so* \
       "$appdir"/usr/lib/libQt6PrintSupport*.so*
 rm -rf "$appdir/usr/translations"
