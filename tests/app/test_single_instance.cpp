@@ -21,6 +21,7 @@
 #include <QThread>
 #include <QUuid>
 #include <algorithm>
+#include <cstdio>
 
 #include <future>
 #include <memory>
@@ -378,6 +379,10 @@ private Q_SLOTS:
 };
 
 int main(int argc, char** argv) {
+  // Unbuffered, so a run that ends abnormally still shows how far it got (piped output is
+  // otherwise held in a buffer that an abort throws away).
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  std::setvbuf(stderr, nullptr, _IONBF, 0);
   QCoreApplication app(argc, argv);
   SingleInstanceTest test;
   return QTest::qExec(&test, argc, argv);
