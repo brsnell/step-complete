@@ -3,7 +3,7 @@
 All notable changes to STEP Complete. The version lives in `VERSION`; a release is the
 tag `v<VERSION>`, which builds the packages and publishes a GitHub Release.
 
-## [Unreleased]
+## [2.1.0] - 2026-12-09
 
 ### Changed
 - **One window:** opening a file from the file manager (double-click, a multi-selection, "Open
