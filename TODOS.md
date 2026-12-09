@@ -60,7 +60,7 @@ Update 2026-11-26: v1.1 (M6), v1.2 (M7), v1.3 (M8, markup), v1.4 (M9, exploded v
 
 ### Hands-on check of single instance on Windows and macOS
 
-**What:** On real Windows and macOS machines, with the app closed and with it running (also minimised): double-click a STEP file, select several and press Enter, use "Open with", drop a file on the desktop icon, and run `StepComplete --new-instance`. Each file should open in a tab of the one window, and the window should come to the front.
+**What:** On real Windows and macOS machines, with the app closed and with it running (also minimised): double-click a STEP file, select several and press Enter, use "Open with", drop a file on the desktop icon, and run `StepComplete --new-instance`. Each file should open in a tab of the one window, and the window should come to the front. On Windows, also check that the same-user check on the pipe lets your own launches through (normal and "Run as administrator" copies), since that code only compiles there.
 
 **Why:** [The design](docs/designs/single-instance.md) is covered by `app.single_instance` and was run end to end on Linux (Xvfb), but bringing a window forward from another process depends on each platform's focus rules (`AllowSetForegroundWindow` on Windows), which CI cannot show.
 

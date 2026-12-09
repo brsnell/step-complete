@@ -11,10 +11,12 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
+#include <QStandardPaths>
 #include <QThread>
 
 #include <optional>
 #include <utility>
+#include <vector>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -26,8 +28,6 @@ namespace {
 
 // A message larger than this is not from STEP Complete: drop it.
 constexpr qsizetype MaxMessageBytes = 1024 * 1024;
-// How long a launch waits for another launch that is claiming the name at the same moment.
-constexpr int LockTimeoutMs = 10000;
 constexpr int LockPollMs = 20;
 
 QByteArray encodeMessage(const QStringList& paths) {
@@ -41,6 +41,45 @@ QByteArray encodeMessage(const QStringList& paths) {
   message += '\n';
   return message;
 }
+
+#ifdef Q_OS_WIN
+// The user a process (or this one, with GetCurrentProcess()) runs as; empty if unknown.
+std::vector<BYTE> processUserSid(HANDLE process) {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(process, TOKEN_QUERY, &token)) {
+    return {};
+  }
+  DWORD size = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+  std::vector<BYTE> buffer(size);
+  std::vector<BYTE> sid;
+  if (size > 0 && GetTokenInformation(token, TokenUser, buffer.data(), size, &size)) {
+    const PSID userSid = reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid;
+    const DWORD length = GetLengthSid(userSid);
+    sid.assign(static_cast<BYTE*>(userSid), static_cast<BYTE*>(userSid) + length);
+  }
+  CloseHandle(token);
+  return sid;
+}
+
+// Pipe names are machine-wide: another user could serve ours first. Hand files only to a
+// process that runs as this user.
+bool servedBySameUser(const QLocalSocket& socket) {
+  const auto pipe = reinterpret_cast<HANDLE>(socket.socketDescriptor());
+  ULONG serverPid = 0;
+  if (!GetNamedPipeServerProcessId(pipe, &serverPid)) {
+    return false;
+  }
+  HANDLE server = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, serverPid);
+  if (server == nullptr) {
+    return false;
+  }
+  const std::vector<BYTE> serverSid = processUserSid(server);
+  CloseHandle(server);
+  const std::vector<BYTE> ownSid = processUserSid(GetCurrentProcess());
+  return !ownSid.empty() && serverSid == ownSid;
+}
+#endif
 
 // What a forward attempt makes of this launch; nothing if no copy is running.
 std::optional<SingleInstance::Role> toRole(SingleInstance::ForwardResult result) {
@@ -65,7 +104,17 @@ SingleInstance::~SingleInstance() = default;
 QString SingleInstance::defaultServerName() {
   const QByteArray hash =
       QCryptographicHash::hash(QDir::homePath().toUtf8(), QCryptographicHash::Sha256).toHex().left(16);
-  return QStringLiteral("StepComplete-") + QString::fromLatin1(hash);
+  const QString name = QStringLiteral("StepComplete-") + QString::fromLatin1(hash);
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+  // A bare name would put the socket (and the lock beside it) in /tmp, where another user could
+  // claim it first. The runtime folder is the user's own (mode 0700). macOS's temp folder
+  // already is, and Windows pipes are checked in forward().
+  const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+  if (!runtime.isEmpty() && QDir().mkpath(runtime)) {
+    return QDir(runtime).filePath(name);
+  }
+#endif
+  return name;
 }
 
 SingleInstance::Role SingleInstance::start(const QStringList& paths, int timeoutMs) {
@@ -88,7 +137,7 @@ SingleInstance::Role SingleInstance::start(const QStringList& paths, int timeout
   QElapsedTimer waited;
   waited.start();
   bool locked = false;
-  while (!(locked = lock.tryLock(0)) && waited.elapsed() < LockTimeoutMs) {
+  while (!(locked = lock.tryLock(0)) && waited.elapsed() < _lockTimeoutMs) {
     if (const std::optional<Role> handedOver = toRole(forward(absolute, timeoutMs))) {
       _role = *handedOver;
       return _role;
@@ -110,9 +159,18 @@ SingleInstance::ForwardResult SingleInstance::forward(const QStringList& paths, 
   QLocalSocket socket;
   socket.connectToServer(_serverName);
   if (!socket.waitForConnected(timeoutMs)) {
-    return ForwardResult::NoServer;
+    // Only a missing server (or, on Unix, a socket file a crashed copy left) means none runs. A
+    // busy or slow one is running: claiming the name then would make a second running copy
+    // (Windows lets two servers listen on one pipe name).
+    const QLocalSocket::LocalSocketError error = socket.error();
+    return error == QLocalSocket::ServerNotFoundError || error == QLocalSocket::ConnectionRefusedError
+               ? ForwardResult::NoServer
+               : ForwardResult::NoAnswer;
   }
 #ifdef Q_OS_WIN
+  if (!servedBySameUser(socket)) {
+    return ForwardResult::NoAnswer; // never send our paths to another user's process
+  }
   // Windows lets only the foreground process give the foreground away: let the running copy
   // bring its window forward.
   AllowSetForegroundWindow(ASFW_ANY);

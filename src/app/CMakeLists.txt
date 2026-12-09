@@ -84,6 +84,10 @@ add_library(sc_app STATIC
 add_library(sc::app ALIAS sc_app)
 
 target_link_libraries(sc_app PUBLIC sc::render sc::core Qt6::Widgets Qt6::Network)
+if(WIN32)
+  # SingleInstance checks which user serves the pipe (OpenProcessToken, GetTokenInformation).
+  target_link_libraries(sc_app PRIVATE advapi32)
+endif()
 sc_target_defaults(sc_app)
 
 # --- Application executable and its platform packaging bits -----------------

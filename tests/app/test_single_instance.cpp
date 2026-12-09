@@ -7,12 +7,16 @@
 #include <QAtomicInt>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QLockFile>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTest>
 #include <QThread>
 #include <QUuid>
@@ -155,6 +159,122 @@ private Q_SLOTS:
     QCOMPARE(received.count(), 0);
   }
 
+  // Value: protects=body validation in readMessage; fails_when=a valid header with a non-array or unparsable
+  // body is accepted, or a bad client stops the running copy serving; why_new=malformedMessageIsDropped only
+  // covers a wrong header; seam=none; no_claim=does not cover oversize bodies
+  void invalidBodyIsDroppedAndServingContinues() {
+    const QString name = uniqueName();
+    SingleInstance running(name);
+    QCOMPARE(running.start({}), Role::Primary);
+    QSignalSpy received(&running, &SingleInstance::filesReceived);
+
+    for (const QByteArray& body :
+         {QByteArray("{\"path\":\"/x.step\"}"), QByteArray("[\"/x.step\""), QByteArray("\"/x.step\"")}) {
+      QLocalSocket socket;
+      socket.connectToServer(name);
+      QVERIFY(socket.waitForConnected(2000));
+      socket.write(QByteArray(SingleInstance::HeaderLine) + '\n' + body + '\n');
+      socket.flush();
+      QTRY_COMPARE(socket.state(), QLocalSocket::UnconnectedState);
+      QVERIFY(!socket.readAll().contains(SingleInstance::ReplyLine));
+    }
+    QCOMPARE(received.count(), 0);
+
+    // The running copy still serves a proper launch afterwards.
+    const QString path = QDir::temp().filePath(QStringLiteral("after.step"));
+    std::future<Role> next = startOnThread(name, {path});
+    QTRY_VERIFY(isReady(next));
+    QCOMPARE(next.get(), Role::Forwarded);
+    QCOMPARE(received.count(), 1);
+    QCOMPARE(received.at(0).at(0).toStringList(), QStringList{path});
+  }
+
+  // Value: protects=MaxMessageBytes guard in readMessage; fails_when=the size check is removed or raised, so
+  // a >1 MiB message holds the connection open and buffers without bound; why_new=no test sends an oversize
+  // message; seam=none; no_claim=does not measure memory use
+  void oversizeMessageIsDropped() {
+    const QString name = uniqueName();
+    SingleInstance running(name);
+    QCOMPARE(running.start({}), Role::Primary);
+    QSignalSpy received(&running, &SingleInstance::filesReceived);
+
+    QLocalSocket socket;
+    socket.connectToServer(name);
+    QVERIFY(socket.waitForConnected(2000));
+    const QByteArray huge(2 * 1024 * 1024, 'a');
+    socket.write(QByteArray(SingleInstance::HeaderLine) + "\n[\"/" + huge + "\"]\n");
+    socket.flush();
+    QTRY_COMPARE_WITH_TIMEOUT(socket.state(), QLocalSocket::UnconnectedState, 20000);
+    QCOMPARE(received.count(), 0);
+  }
+
+  // Value: protects=readMessage waiting for both lines across readyRead calls; fails_when=the message is
+  // parsed as soon as the header line arrives, or a partial body is rejected; why_new=all other tests send
+  // the message in one write; seam=none; no_claim=does not cover a header split mid-line
+  void messageSplitAcrossWritesIsStillRead() {
+    const QString name = uniqueName();
+    SingleInstance running(name);
+    QCOMPARE(running.start({}), Role::Primary);
+    QSignalSpy received(&running, &SingleInstance::filesReceived);
+
+    QLocalSocket socket;
+    socket.connectToServer(name);
+    QVERIFY(socket.waitForConnected(2000));
+    socket.write(QByteArray(SingleInstance::HeaderLine) + "\n[\"/split/a");
+    QVERIFY(socket.waitForBytesWritten(2000));
+    QTest::qWait(200); // the running copy sees the first part on its own
+    QCOMPARE(received.count(), 0);
+    QCOMPARE(socket.state(), QLocalSocket::ConnectedState);
+
+    socket.write(".step\"]\n");
+    socket.flush();
+    QTRY_COMPARE(received.count(), 1);
+    QCOMPARE(received.at(0).at(0).toStringList(), QStringList{QStringLiteral("/split/a.step")});
+    QTRY_VERIFY(socket.bytesAvailable() > 0);
+    QCOMPARE(socket.readAll().trimmed(), QByteArray(SingleInstance::ReplyLine));
+  }
+
+  // Value: protects=entry filtering in readMessage; fails_when=non-string, null or empty entries reach
+  // filesReceived (opening "" or "3"), or one bad entry drops the whole message; why_new=no test sends mixed
+  // entries; seam=none; no_claim=does not check path existence
+  void nonStringAndEmptyEntriesAreSkipped() {
+    const QString name = uniqueName();
+    SingleInstance running(name);
+    QCOMPARE(running.start({}), Role::Primary);
+    QSignalSpy received(&running, &SingleInstance::filesReceived);
+
+    QLocalSocket socket;
+    socket.connectToServer(name);
+    QVERIFY(socket.waitForConnected(2000));
+    socket.write(QByteArray(SingleInstance::HeaderLine) +
+                 "\n[\"/a.step\",3,\"\",null,true,[\"/n.step\"],{},\"/b.step\"]\n");
+    socket.flush();
+    QTRY_COMPARE(received.count(), 1);
+    QCOMPARE(received.at(0).at(0).toStringList(),
+             (QStringList{QStringLiteral("/a.step"), QStringLiteral("/b.step")}));
+    QTRY_VERIFY(socket.bytesAvailable() > 0);
+    QCOMPARE(socket.readAll().trimmed(), QByteArray(SingleInstance::ReplyLine));
+  }
+
+  // Value: protects=the reply check in forward; fails_when=any reply (not just OK) counts as delivered, so
+  // the launch exits and the files are lost; why_new=only a silent server is tested; seam=none; no_claim=does
+  // not cover a reply without a newline
+  void wrongReplyLeavesLaunchAlone() {
+    const QString name = uniqueName();
+    QLocalServer impostor;
+    QVERIFY(impostor.listen(name));
+    connect(&impostor, &QLocalServer::newConnection, &impostor, [&impostor] {
+      while (QLocalSocket* socket = impostor.nextPendingConnection()) {
+        socket->write("BUSY\n");
+        socket->flush();
+      }
+    });
+
+    std::future<Role> launch = startOnThread(name, {QStringLiteral("a.step")}, 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(isReady(launch), 20000);
+    QCOMPARE(launch.get(), Role::Alone);
+  }
+
 #ifndef Q_OS_WIN
   void staleSocketFileIsRecovered() {
     // A copy that crashed leaves its socket file behind; nothing answers on it.
@@ -168,6 +288,41 @@ private Q_SLOTS:
     QCOMPARE(running.start({}), Role::Primary);
   }
 #endif
+
+  // Value: protects=a launch never listens without the claim lock; fails_when=the lock-timeout
+  // branch claims anyway or waits forever; why_new=branch had no test; seam=setLockTimeoutMs;
+  // no_claim=lock held by this process, not a crashed one
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+  // Value: protects=the socket and lock are not in the shared /tmp where another user could claim
+  // them; fails_when=defaultServerName returns a bare name; why_new=security fix; seam=none;
+  // no_claim=only the runtime folder this test sees (XDG_RUNTIME_DIR or Qt's fallback)
+  void defaultNameIsInPrivateRuntimeFolder() {
+    const QString name = SingleInstance::defaultServerName();
+    const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    QVERIFY(!runtime.isEmpty());
+    QCOMPARE(QFileInfo(name).absolutePath(), QDir(runtime).absolutePath());
+    const QFile::Permissions others = QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup |
+                                      QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
+    QCOMPARE(QFileInfo(runtime).permissions() & others, QFile::Permissions());
+  }
+#endif
+
+  void heldLockLeavesLaunchAloneAfterTimeout() {
+    const QString name = uniqueName();
+    QLockFile held(QDir(QDir::tempPath()).filePath(name + QStringLiteral(".lock")));
+    QVERIFY(held.tryLock(0));
+
+    SingleInstance launch(name);
+    launch.setLockTimeoutMs(200);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QCOMPARE(launch.start({QStringLiteral("a.step")}, 300), Role::Alone);
+    QVERIFY(elapsed.elapsed() < 5000);
+    // It did not listen: the name is still free for whoever holds the lock.
+    QLocalSocket probe;
+    probe.connectToServer(name);
+    QVERIFY(!probe.waitForConnected(200));
+  }
 
   void simultaneousLaunchesEndWithOneRunningCopy() {
     const QString name = uniqueName();

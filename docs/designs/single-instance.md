@@ -27,8 +27,16 @@ opening ten files gave ten windows.
    library: no new dependency beyond a Qt module, the same code on every platform (a named pipe
    on Windows, a Unix domain socket elsewhere).
 2. **One server name per user**: `StepComplete-<hash of the home folder>`, so two users on one
-   machine (shared Windows hosts, multi-user Linux) each get their own window. The server is
-   created with `QLocalServer::UserAccessOption`: other users cannot connect.
+   machine (shared Windows hosts, multi-user Linux) each get their own window. The name is
+   predictable, so another user must not be able to claim it first and receive our file paths:
+   - **Linux:** the socket and its lock live in the user's private runtime folder
+     (`XDG_RUNTIME_DIR`, mode 0700, via `QStandardPaths::RuntimeLocation`), not the shared `/tmp`.
+   - **macOS:** a bare name already lands in the per-user temp folder.
+   - **Windows:** pipe names are machine-wide and Windows lets two servers listen on one name, so
+     a launch checks that the process serving the pipe runs as the same user
+     (`GetNamedPipeServerProcessId` and the process token) before it sends anything; otherwise it
+     opens the files in its own window. The lock is in the per-user `%TEMP%`.
+   The running copy's server uses `QLocalServer::UserAccessOption`: other users cannot connect.
 3. **Claiming is serialised by a `QLockFile`** in the temp folder. A launch first tries to hand
    over; only if nothing answers does it take the lock, look again, and listen. While another
    launch holds the lock it keeps trying to hand over every 20 ms (`QLockFile`'s own waiting backs
@@ -45,8 +53,11 @@ opening ten files gave ten windows.
    `STEPCOMPLETE 1`, then one line holding a JSON array of absolute paths (UTF-8). The running copy
    answers `OK`. Relative paths are resolved by the sending launch against its own working
    directory. A message over 1 MiB, or one with the wrong header, is dropped.
-7. **A running copy that does not answer within 3 s** (frozen) does not lose the file: the new
-   launch opens it in a window of its own, without listening.
+7. **A running copy that does not answer within 10 s** (frozen) does not lose the file: the new
+   launch opens it in a window of its own, without listening. The running copy only answers once
+   its event loop runs, after the window is built, so the wait covers a slow cold start. Only
+   "no such server" (or, on Unix, a socket file left by a crash) counts as no running copy; a busy
+   or slow one never makes a launch claim the name beside it.
 8. **Bringing the window forward**: un-minimise, `raise()`, `activateWindow()`, and
    `QApplication::alert()` where the window manager refuses focus (X11 focus-stealing
    prevention). On Windows the forwarding launch calls `AllowSetForegroundWindow(ASFW_ANY)` first,
@@ -72,7 +83,9 @@ opening ten files gave ten windows.
 `app.single_instance` (Qt Test, no display): first start listens, second forwards; paths arrive
 intact (spaces, non-ASCII) and absolute; an empty launch forwards an empty list; a stale socket
 file is recovered (Unix); a server that never answers gives `Alone`; a malformed message is
-dropped; eight launches at once end with exactly one `Primary`.
+dropped (wrong header, bad body, over 1 MiB, non-string entries), a message split across writes
+still arrives, a wrong reply gives `Alone`, a held claim lock gives `Alone` without listening, the
+Linux name is in a 0700 runtime folder; eight launches at once end with exactly one `Primary`.
 
 Manual, per platform: double click with the app closed and open, multi-select + Enter, "Open
 with", a drop on the desktop icon, a second launch while minimised, `--new-instance`.
