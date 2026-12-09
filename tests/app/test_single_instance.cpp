@@ -307,6 +307,13 @@ private Q_SLOTS:
   }
 #endif
 
+  // Value: protects=no fallback to the shared /tmp; fails_when=an empty name listens or forwards;
+  // why_new=review pass 2 fix; seam=none; no_claim=the RuntimeLocation-empty case itself
+  void emptyNameRunsAlone() {
+    SingleInstance launch{QString()};
+    QCOMPARE(launch.start({QStringLiteral("a.step")}), Role::Alone);
+  }
+
   void heldLockLeavesLaunchAloneAfterTimeout() {
     const QString name = uniqueName();
     QLockFile held(QDir(QDir::tempPath()).filePath(name + QStringLiteral(".lock")));

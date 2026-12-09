@@ -31,6 +31,8 @@ opening ten files gave ten windows.
    predictable, so another user must not be able to claim it first and receive our file paths:
    - **Linux:** the socket and its lock live in the user's private runtime folder
      (`XDG_RUNTIME_DIR`, mode 0700, via `QStandardPaths::RuntimeLocation`), not the shared `/tmp`.
+     When there is no such folder (Qt refuses one the user does not own), every launch runs
+     alone, as before this feature, rather than fall back to `/tmp`.
    - **macOS:** a bare name already lands in the per-user temp folder.
    - **Windows:** pipe names are machine-wide and Windows lets two servers listen on one name, so
      a launch checks that the process serving the pipe runs as the same user

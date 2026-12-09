@@ -107,17 +107,24 @@ QString SingleInstance::defaultServerName() {
   const QString name = QStringLiteral("StepComplete-") + QString::fromLatin1(hash);
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
   // A bare name would put the socket (and the lock beside it) in /tmp, where another user could
-  // claim it first. The runtime folder is the user's own (mode 0700). macOS's temp folder
-  // already is, and Windows pipes are checked in forward().
+  // claim it first. The runtime folder is the user's own (mode 0700; Qt returns nothing when it
+  // is not). Without one, give no name: the launch runs alone rather than fall back to /tmp.
+  // macOS's temp folder already is the user's own, and Windows pipes are checked in forward().
   const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-  if (!runtime.isEmpty() && QDir().mkpath(runtime)) {
-    return QDir(runtime).filePath(name);
+  if (runtime.isEmpty() || !QDir().mkpath(runtime)) {
+    return {};
   }
-#endif
+  return QDir(runtime).filePath(name);
+#else
   return name;
+#endif
 }
 
 SingleInstance::Role SingleInstance::start(const QStringList& paths, int timeoutMs) {
+  if (_serverName.isEmpty()) {
+    _role = Role::Alone; // no safe place for the socket (defaultServerName())
+    return _role;
+  }
   QStringList absolute;
   absolute.reserve(paths.size());
   for (const QString& path : paths) {

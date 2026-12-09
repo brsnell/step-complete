@@ -34,7 +34,8 @@ public:
   ~SingleInstance() override;
 
   // "StepComplete-<hash of the home folder>": one name per user. On Linux a full path in the
-  // user's private runtime folder (XDG_RUNTIME_DIR), not the shared /tmp.
+  // user's private runtime folder (XDG_RUNTIME_DIR), not the shared /tmp; empty when there is
+  // none, and start() then runs alone.
   static QString defaultServerName();
 
   // Becomes the running copy, or hands 'paths' (made absolute here) to the one already running.
