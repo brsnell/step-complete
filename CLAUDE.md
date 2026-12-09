@@ -48,8 +48,9 @@ Three layers, each a library under `src/`, plus the app's `main.cpp`:
   hosting a `V3d_View`), `SceneManager` (parts, selection and exploded offsets), `MeasureTool`
   and its `WitnessPresentation`s, `PmiScene`, `SectionTool`.
 - **`src/app`** (`sc::app`): Qt Widgets. `MainWindow`, the docks (assembly tree, properties,
-  Measurements, PMI, Section, Exploded View (`ExplodePanel`), import messages), dialogs, and
-  `ImportJob` (import off the GUI thread).
+  Measurements, PMI, Section, Exploded View (`ExplodePanel`), import messages), dialogs,
+  `ImportJob` (import off the GUI thread) and `SingleInstance` (one running copy per user: later
+  launches hand their files to it over a Qt Network local socket).
 
 `core` never includes Qt; `render` never includes `app`.
 
@@ -101,6 +102,8 @@ All tests live under `tests/`, run by ctest (`tests/CMakeLists.txt`):
 - `app.pmi_panel`, `app.preferences`: Qt Test on the `offscreen` platform (no display):
   `sc_app_tests` runs the PMI panel, Section panel, Exploded View panel, About dialog and
   Measurements panel classes (shared `main` in `tests/app/app_test_main.cpp`).
+- `app.single_instance`: Qt Test on a `QCoreApplication` (no display, no platform plugin):
+  `sc_single_instance_tests` covers `SingleInstance` (claiming, forwarding, the wire format).
 - Label `render` (need an OpenGL display, e.g. `xvfb-run` with Mesa): `render.viewport_smoke`
   (viewport, scene, measure tool, PMI scene, section tool), `render.pmi_snapshots` (NIST PMI
   images) and `app.main_window` (`MainWindow` wiring).

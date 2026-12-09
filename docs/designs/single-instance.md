@@ -43,9 +43,11 @@ opening ten files gave ten windows.
    over; only if nothing answers does it take the lock, look again, and listen. While another
    launch holds the lock it keeps trying to hand over every 20 ms (`QLockFile`'s own waiting backs
    off to seconds), so ten launches at once end with one running copy and nine that forward, in
-   well under a second. A socket file left behind by a crashed copy (Unix) makes `listen` fail
-   with `AddressInUseError`; under the lock nothing else can be listening, so it is removed and
-   `listen` retried.
+   well under a second. A socket file left behind by a crashed copy (Unix) does not stop the
+   claim: with `UserAccessOption`, Qt binds the socket under a temporary name and renames it over
+   the path, replacing the stale file. If `listen` still fails with `AddressInUseError`, under the
+   lock nothing else can be listening, so the name is removed and `listen` retried once; that
+   retry is a fallback the stale-socket test does not reach.
 4. **The running copy listens before it builds the window**, so a double click while it is still
    starting is not lost. Files that arrive before the window exists wait in the same queue as
    macOS file-open events (`StepApplication`).
@@ -69,8 +71,9 @@ opening ten files gave ten windows.
 10. **No preference to turn it off**: one window is the intended behaviour; `--new-instance`
     covers the exceptions.
 11. **Packaging stays as is.** The installer's `"%1"` verbs and the desktop file's `%F` work: the
-    lock handles many launches at once. The AppImage must now bundle `libQt6Network` (it used to
-    prune it); vcpkg's `qtbase` needs its `network` feature.
+    lock handles many launches at once. The AppImage must now bundle `libQt6Network` and the macOS
+    DMG `QtNetwork.framework` (both used to prune them); vcpkg's `qtbase` needs its `network`
+    feature.
 
 ## Code
 

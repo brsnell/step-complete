@@ -10,7 +10,7 @@ Built with C++17, [Open CASCADE Technology](https://github.com/Open-Cascade-SAS/
 
 **Documentation:** [User guide](docs/user-guide.md) · [Packaging](packaging/README.md) · [Performance](docs/performance.md)
 
-> **Status: v2.0 (Windows and Linux packages; macOS packages follow once tested on a Mac).** New in
+> **Status: v2.1 (Windows and Linux packages; macOS packages follow once tested on a Mac).** New in
 > 2.0: build assemblies from parts of open files (place them by typing, dragging handles or mating
 > faces and axes; sub-assemblies, patterns, undo) and save them as STEP; the files you open are
 > never written. Opens STEP assemblies (and IGES, STL, OBJ and glTF files) with names, colors
