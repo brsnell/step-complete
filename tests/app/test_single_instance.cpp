@@ -55,6 +55,14 @@ public:
       : _serverName(std::move(serverName)), _paths(std::move(paths)), _received(received), _mutex(mutex),
         _receivedPaths(receivedPaths) {}
 
+  // A failed check returns early: stop the thread here, since destroying a running QThread
+  // aborts the whole test run before its output is written.
+  ~LaunchThread() override {
+    do {
+      quit();
+    } while (!wait(50));
+  }
+
   Role launchRole() const { return static_cast<Role>(_role.loadAcquire()); }
   bool hasStarted() const { return _started.loadAcquire() != 0; }
 

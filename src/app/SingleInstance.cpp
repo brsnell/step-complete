@@ -182,11 +182,19 @@ SingleInstance::ForwardResult SingleInstance::forward(const QStringList& paths, 
   // bring its window forward.
   AllowSetForegroundWindow(ASFW_ANY);
 #endif
-  socket.write(encodeMessage(paths));
-  if (!socket.waitForBytesWritten(timeoutMs)) {
+  const QByteArray message = encodeMessage(paths);
+  if (socket.write(message) != message.size()) {
     return ForwardResult::NoAnswer;
   }
-  QByteArray reply;
+  // Wait only while bytes are pending: on Windows the write can finish at once, and
+  // waitForBytesWritten() then returns false because nothing was left to write.
+  while (socket.bytesToWrite() > 0) {
+    if (!socket.waitForBytesWritten(timeoutMs)) {
+      return ForwardResult::NoAnswer;
+    }
+  }
+  // The reply may already be buffered; waitForReadyRead() only reports new data.
+  QByteArray reply = socket.readAll();
   while (!reply.contains('\n')) {
     if (!socket.waitForReadyRead(timeoutMs)) {
       return ForwardResult::NoAnswer;
