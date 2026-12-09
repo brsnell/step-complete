@@ -29,11 +29,13 @@ opening ten files gave ten windows.
 2. **One server name per user**: `StepComplete-<hash of the home folder>`, so two users on one
    machine (shared Windows hosts, multi-user Linux) each get their own window. The server is
    created with `QLocalServer::UserAccessOption`: other users cannot connect.
-3. **Claiming is serialised by a `QLockFile`** in the temp folder. Under the lock a launch first
-   tries to connect; if nothing answers it listens. Ten launches at once therefore end with one
-   running copy and nine that forward. A socket file left behind by a crashed copy (Unix) makes
-   `listen` fail with `AddressInUseError`; under the lock nothing else can be listening, so it is
-   removed and `listen` retried.
+3. **Claiming is serialised by a `QLockFile`** in the temp folder. A launch first tries to hand
+   over; only if nothing answers does it take the lock, look again, and listen. While another
+   launch holds the lock it keeps trying to hand over every 20 ms (`QLockFile`'s own waiting backs
+   off to seconds), so ten launches at once end with one running copy and nine that forward, in
+   well under a second. A socket file left behind by a crashed copy (Unix) makes `listen` fail
+   with `AddressInUseError`; under the lock nothing else can be listening, so it is removed and
+   `listen` retried.
 4. **The running copy listens before it builds the window**, so a double click while it is still
    starting is not lost. Files that arrive before the window exists wait in the same queue as
    macOS file-open events (`StepApplication`).
