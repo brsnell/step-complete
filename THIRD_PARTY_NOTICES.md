@@ -7,7 +7,7 @@ as the LGPL requires.
 | Component | License | Source |
 |---|---|---|
 | Open CASCADE Technology (OCCT) | LGPL 2.1 with Open CASCADE exception | https://github.com/Open-Cascade-SAS/OCCT |
-| Qt 6 (Core, Gui, Widgets, OpenGLWidgets) | LGPL 3.0 | https://download.qt.io/official_releases/qt/ |
+| Qt 6 (Core, Gui, Widgets, OpenGLWidgets, Network) | LGPL 3.0 | https://download.qt.io/official_releases/qt/ |
 | FreeType (used by OCCT for text) | FreeType License (FTL) | https://freetype.org |
 | Fontconfig (Linux, used by OCCT) | MIT-style | https://www.freedesktop.org/wiki/Software/fontconfig/ |
 | zlib (reads compressed `.stpz` files) | zlib license | https://zlib.net |

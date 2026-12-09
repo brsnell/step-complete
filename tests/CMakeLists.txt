@@ -131,3 +131,10 @@ target_link_libraries(sc_main_window_tests PRIVATE sc::app sc_test_support Qt6::
 sc_target_defaults(sc_main_window_tests)
 add_test(NAME app.main_window COMMAND sc_main_window_tests)
 set_tests_properties(app.main_window PROPERTIES LABELS "render" TIMEOUT 180)
+
+# One running copy per user (docs/designs/single-instance.md). No display needed.
+add_executable(sc_single_instance_tests app/test_single_instance.cpp)
+target_link_libraries(sc_single_instance_tests PRIVATE sc::app Qt6::Test)
+sc_target_defaults(sc_single_instance_tests)
+add_test(NAME app.single_instance COMMAND sc_single_instance_tests)
+set_tests_properties(app.single_instance PROPERTIES TIMEOUT 120)

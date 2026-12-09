@@ -10,7 +10,7 @@ Built with C++17, [Open CASCADE Technology](https://github.com/Open-Cascade-SAS/
 
 **Documentation:** [User guide](docs/user-guide.md) · [Packaging](packaging/README.md) · [Performance](docs/performance.md)
 
-> **Status: v2.0 (Windows and Linux packages; macOS packages follow once tested on a Mac).** New in
+> **Status: v2.1 (Windows and Linux packages; macOS packages follow once tested on a Mac).** New in
 > 2.0: build assemblies from parts of open files (place them by typing, dragging handles or mating
 > faces and axes; sub-assemblies, patterns, undo) and save them as STEP; the files you open are
 > never written. Opens STEP assemblies (and IGES, STL, OBJ and glTF files) with names, colors
@@ -152,7 +152,7 @@ A run that is not for a `v*` tag only uploads the packages. It does not publish 
 | Pan | Middle drag, or Shift + left drag |
 | Zoom | Wheel (zooms at the cursor), or Ctrl + left drag |
 | Select | Left click (Shift + click to add) |
-| Open files | `Ctrl+O`, drag and drop, or `StepComplete file.step other.stp`; each opens in a tab |
+| Open files | `Ctrl+O`, drag and drop, double-click in the file manager, or `StepComplete file.step other.stp`; each opens in a tab of the running window (`--new-instance` starts another) |
 | Next / previous file | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Two files side by side | `Ctrl+\` (View > Split Right; again to unsplit), `F6` other side, `Ctrl+Shift+L` link cameras |
 | Close file / all files | `Ctrl+W` (or the tab's ×, or a middle click) / `Ctrl+Shift+W` |

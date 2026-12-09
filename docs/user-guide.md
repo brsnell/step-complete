@@ -76,7 +76,9 @@ anywhere:
 StepComplete --software-gl model.step
 ```
 
-The option affects Linux only; it has no effect on Windows and macOS.
+The option affects Linux only; it has no effect on Windows and macOS. If STEP Complete is
+already running, close it first or add `--new-instance`: otherwise the file opens in the running
+window, which keeps its renderer.
 
 ## 3. Opening files
 
@@ -111,6 +113,14 @@ triangles only, with no exact faces, edges or circles, so:
   opens; other files are ignored.
 - **Command line:** `StepComplete model.step other.stp` opens the files as soon as the 3D view
   is ready.
+- **From the file manager:** double-click a file (or select several and press Enter, or use
+  "Open with").
+
+**One window.** STEP Complete runs once per user: opening a file from the file manager or the
+command line while it is already running opens the file in a new tab of the running window and
+brings that window to the front. To start a separate window anyway, run
+`StepComplete --new-instance [files...]`. Other options (`--software-gl`, `--no-crash-handler`)
+only take effect in a new window: while STEP Complete is running, add `--new-instance` to use them.
 
 Each file opens in a tab of its own (see [Working with several files](#working-with-several-files)).
 A file that is already open is not opened again: its tab is shown.

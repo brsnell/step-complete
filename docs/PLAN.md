@@ -73,8 +73,9 @@ graphics, 4 GB RAM, HDD or SATA SSD. Also a 2016 MacBook Pro (Intel) on macOS 12
 | OpenGL | 2.1 hard minimum (OCCT), 3.3+ recommended; macOS 4.1 core |
 
 Design rules that follow from this:
-- **Small dependency footprint:** Qt Core/Gui/Widgets/OpenGLWidgets only (no QML, WebEngine or
-  Network). OCCT built with FreeType only (no TBB, FreeImage or VTK); OCCT's own thread pool
+- **Small dependency footprint:** Qt Core/Gui/Widgets/OpenGLWidgets, plus Network for the
+  single-instance local socket only ([design](designs/single-instance.md)); no QML or WebEngine.
+  OCCT built with FreeType only (no TBB, FreeImage or VTK); OCCT's own thread pool
   handles parallel work.
 - **Cheap rendering defaults:** MSAA off (optional toggle), no shadows, ray tracing or PBR,
   compatibility GL profile for the widest driver support. Redraw only on demand. Hover highlight
