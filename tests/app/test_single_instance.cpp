@@ -22,6 +22,8 @@
 #include <QUuid>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <exception>
 
 #include <future>
 #include <memory>
@@ -383,9 +385,17 @@ int main(int argc, char** argv) {
   // otherwise held in a buffer that an abort throws away).
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   std::setvbuf(stderr, nullptr, _IONBF, 0);
+  // Windows CI ends this run with a failure and no output at all: mark where it gets to.
+  std::fputs("sc_single_instance_tests: main started\n", stderr);
+  std::set_terminate([] {
+    std::fputs("sc_single_instance_tests: std::terminate called\n", stderr);
+    std::abort();
+  });
   QCoreApplication app(argc, argv);
   SingleInstanceTest test;
-  return QTest::qExec(&test, argc, argv);
+  const int failures = QTest::qExec(&test, argc, argv);
+  std::fprintf(stderr, "sc_single_instance_tests: finished, %d failed\n", failures);
+  return failures;
 }
 
 #include "test_single_instance.moc"
