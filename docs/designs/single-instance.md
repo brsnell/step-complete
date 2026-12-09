@@ -37,7 +37,9 @@ opening ten files gave ten windows.
    - **Windows:** pipe names are machine-wide and Windows lets two servers listen on one name, so
      a launch checks that the process serving the pipe runs as the same user
      (`GetNamedPipeServerProcessId` and the process token) before it sends anything; otherwise it
-     opens the files in its own window. The lock is in the per-user `%TEMP%`.
+     opens the files in its own window. It opens the pipe itself with `SECURITY_IDENTIFICATION`
+     (Qt's own connect allows impersonation), so a server that is not ours can learn who
+     connected but cannot act as that user. The lock is in the per-user `%TEMP%`.
    The running copy's server uses `QLocalServer::UserAccessOption`: other users cannot connect.
 3. **Claiming is serialised by a `QLockFile`** in the temp folder. A launch first tries to hand
    over; only if nothing answers does it take the lock, look again, and listen. While another

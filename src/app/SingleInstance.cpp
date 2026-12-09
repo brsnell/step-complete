@@ -79,6 +79,41 @@ bool servedBySameUser(const QLocalSocket& socket) {
   const std::vector<BYTE> ownSid = processUserSid(GetCurrentProcess());
   return !ownSid.empty() && serverSid == ownSid;
 }
+
+// Connects like QLocalSocket::connectToServer(), except that the pipe's server may only
+// identify this process, never act as it. Qt's own connect keeps Windows' default, which lets
+// whoever serves the pipe (possibly another user's squatter) impersonate the client before
+// servedBySameUser() has run. Returns nothing once connected.
+std::optional<SingleInstance::ForwardResult> connectIdentifyOnly(const QString& serverName, int timeoutMs,
+                                                                 QLocalSocket& socket) {
+  const QString pipePrefix = QStringLiteral(R"(\\.\pipe\)");
+  const QString pipePath = serverName.startsWith(pipePrefix) ? serverName : pipePrefix + serverName;
+  const auto* widePath = reinterpret_cast<const wchar_t*>(pipePath.utf16());
+  QElapsedTimer elapsed;
+  elapsed.start();
+  for (;;) {
+    HANDLE pipe =
+        CreateFileW(widePath, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                    FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+    if (pipe != INVALID_HANDLE_VALUE) {
+      if (socket.setSocketDescriptor(reinterpret_cast<qintptr>(pipe))) {
+        return std::nullopt; // the socket owns the handle now
+      }
+      CloseHandle(pipe);
+      return SingleInstance::ForwardResult::NoAnswer;
+    }
+    const DWORD error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+      return SingleInstance::ForwardResult::NoServer;
+    }
+    // A busy pipe means a copy is running: wait for a free instance, within the timeout.
+    const qint64 remainingMs = timeoutMs - elapsed.elapsed();
+    if (error != ERROR_PIPE_BUSY || remainingMs <= 0) {
+      return SingleInstance::ForwardResult::NoAnswer;
+    }
+    WaitNamedPipeW(widePath, static_cast<DWORD>(remainingMs));
+  }
+}
 #endif
 
 // What a forward attempt makes of this launch; nothing if no copy is running.
@@ -164,16 +199,21 @@ SingleInstance::Role SingleInstance::start(const QStringList& paths, int timeout
 
 SingleInstance::ForwardResult SingleInstance::forward(const QStringList& paths, int timeoutMs) const {
   QLocalSocket socket;
+#ifdef Q_OS_WIN
+  if (const std::optional<ForwardResult> failed = connectIdentifyOnly(_serverName, timeoutMs, socket)) {
+    return *failed;
+  }
+#else
   socket.connectToServer(_serverName);
   if (!socket.waitForConnected(timeoutMs)) {
-    // Only a missing server (or, on Unix, a socket file a crashed copy left) means none runs. A
-    // busy or slow one is running: claiming the name then would make a second running copy
-    // (Windows lets two servers listen on one pipe name).
+    // Only a missing server (or a socket file a crashed copy left) means none runs. A busy or
+    // slow one is running: claiming the name then would make a second running copy.
     const QLocalSocket::LocalSocketError error = socket.error();
     return error == QLocalSocket::ServerNotFoundError || error == QLocalSocket::ConnectionRefusedError
                ? ForwardResult::NoServer
                : ForwardResult::NoAnswer;
   }
+#endif
 #ifdef Q_OS_WIN
   if (!servedBySameUser(socket)) {
     return ForwardResult::NoAnswer; // never send our paths to another user's process
