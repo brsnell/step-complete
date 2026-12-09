@@ -232,7 +232,9 @@ private Q_SLOTS:
     socket.connectToServer(name);
     QVERIFY(socket.waitForConnected(2000));
     socket.write(QByteArray(SingleInstance::HeaderLine) + "\n[\"/split/a");
-    QVERIFY(socket.waitForBytesWritten(2000));
+    // Not waitForBytesWritten(): on Windows the write can finish at once and it then returns false.
+    socket.flush();
+    QTRY_COMPARE(socket.bytesToWrite(), qint64(0));
     QTest::qWait(200); // the running copy sees the first part on its own
     QCOMPARE(received.count(), 0);
     QCOMPARE(socket.state(), QLocalSocket::ConnectedState);
