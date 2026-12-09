@@ -393,7 +393,20 @@ int main(int argc, char** argv) {
   });
   QCoreApplication app(argc, argv);
   SingleInstanceTest test;
-  const int failures = QTest::qExec(&test, argc, argv);
+  // Qt Test's report on stdout never reaches the Windows CI log; stderr does. Write the report
+  // to a file as well and copy it to stderr.
+  const QString reportPath = QDir::temp().filePath(
+      QStringLiteral("sc_single_instance_tests-%1.txt").arg(QCoreApplication::applicationPid()));
+  QStringList arguments = QCoreApplication::arguments();
+  arguments << QStringLiteral("-o") << QStringLiteral("-,txt") << QStringLiteral("-o")
+            << reportPath + QStringLiteral(",txt");
+  const int failures = QTest::qExec(&test, arguments);
+  QFile report(reportPath);
+  if (report.open(QIODevice::ReadOnly)) {
+    std::fputs(report.readAll().constData(), stderr);
+    report.close();
+    report.remove();
+  }
   std::fprintf(stderr, "sc_single_instance_tests: finished, %d failed\n", failures);
   return failures;
 }
