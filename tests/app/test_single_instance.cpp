@@ -23,11 +23,18 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 
 #include <future>
 #include <memory>
 #include <vector>
+
+#ifndef Q_OS_WIN
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 
 using sc::app::SingleInstance;
 using Role = SingleInstance::Role;
@@ -290,12 +297,20 @@ private Q_SLOTS:
 
 #ifndef Q_OS_WIN
   void staleSocketFileIsRecovered() {
-    // A copy that crashed leaves its socket file behind; nothing answers on it.
+    // A copy that crashed leaves its socket file behind; nothing answers on it. Make a real one
+    // (bound, then closed without removing the file): connecting to a plain file instead fails
+    // differently on some macOS versions, which no crashed copy would leave.
     const QString name = uniqueName();
-    const QString socketPath = QDir(QDir::tempPath()).filePath(name);
-    QFile stale(socketPath);
-    QVERIFY(stale.open(QIODevice::WriteOnly));
-    stale.close();
+    const QByteArray socketPath = QFile::encodeName(QDir(QDir::tempPath()).filePath(name));
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    QVERIFY(static_cast<size_t>(socketPath.size()) < sizeof(address.sun_path));
+    std::memcpy(address.sun_path, socketPath.constData(), static_cast<size_t>(socketPath.size()));
+    const int socketFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    QVERIFY(socketFd >= 0);
+    QCOMPARE(::bind(socketFd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)), 0);
+    ::close(socketFd);
+    QVERIFY(QFileInfo::exists(QFile::decodeName(socketPath)));
 
     SingleInstance running(name);
     QCOMPARE(running.start({}), Role::Primary);
